@@ -8072,6 +8072,49 @@ static int load_duke3d_groupfile(void)
 	return(initgroupfile(groupfilefullpath) != -1);
 }
 
+#ifdef PORT_STDL
+/* Frame-split timing for BENCH.LOG (display.c): logic, the 3D view, the
+   rest of the frame's drawing, and the count of logic tics. */
+extern uint32_t stdl_bench_now(void);
+extern uint32_t stdl_bench_acc[4];
+#define BENCH_LOGIC 0
+#define BENCH_ROOMS 1
+#define BENCH_REST  2
+#define BENCH_TICS  3
+
+/* mintlib's stack: the engine's recursion and locals want more than the default. */
+long _stksize = 128 * 1024;
+
+/*
+ * A program started from the TOS desktop or by Hatari's autostart has no
+ * command line, so with none given, take one from DUKEARGS.TXT beside the
+ * program if it is there: the same flags, separated by spaces or lines.
+ */
+static void args_from_file(int *argc, char ***argv)
+{
+	static char text[512];
+	static char *args[32];
+	FILE *f;
+	size_t n;
+	int count = 1;
+	char *p;
+
+	if (*argc > 1 || (f = fopen("DUKEARGS.TXT", "r")) == NULL)
+		return;
+	n = fread(text, 1, sizeof(text) - 1, f);
+	fclose(f);
+	text[n] = '\0';
+
+	args[0] = (*argc > 0) ? (*argv)[0] : "DUKE3D.TOS";
+	for (p = strtok(text, " \t\r\n"); p != NULL && count < 31; p = strtok(NULL, " \t\r\n"))
+		args[count++] = p;
+	args[count] = NULL;
+
+	*argc = count;
+	*argv = args;
+}
+#endif
+
 int main(int argc,char  **argv)
 {
     int32_t i, j;
@@ -8080,6 +8123,10 @@ int main(int argc,char  **argv)
 	
 	uint8_t  kbdKey;
 	uint8_t  *exe;
+
+#ifdef PORT_STDL
+	args_from_file(&argc, &argv);
+#endif
 
 
 	//printf(	"This is a debug version 19.7.1 only Based on 19.7\n"
@@ -8446,10 +8493,18 @@ int main(int argc,char  **argv)
 			{
                 // (" It's stuck here ")
 				//printf("ps[myconnectindex].gm&MODE_GAME\n");
+#ifdef PORT_STDL
+				uint32_t bt = stdl_bench_now();
+				uint8_t ml = moveloop();
+				stdl_bench_acc[BENCH_LOGIC] += stdl_bench_now() - bt;
+				if (ml)
+					continue;
+#else
 				if( moveloop() ) 
 				{
 					continue;
 				}
+#endif
 			}
 
         if( ps[myconnectindex].gm&MODE_EOL || ps[myconnectindex].gm&MODE_RESTART )
@@ -8506,8 +8561,19 @@ int main(int argc,char  **argv)
         else
             i = 65536;
 
+#ifdef PORT_STDL
+        {
+            uint32_t bt = stdl_bench_now();
+            displayrooms(screenpeek,i);
+            uint32_t bt2 = stdl_bench_now();
+            displayrest(i);
+            stdl_bench_acc[BENCH_ROOMS] += bt2 - bt;
+            stdl_bench_acc[BENCH_REST] += stdl_bench_now() - bt2;
+        }
+#else
         displayrooms(screenpeek,i);
         displayrest(i);
+#endif
 
         if(ps[myconnectindex].gm&MODE_DEMO)
             goto MAIN_LOOP_RESTART;
@@ -9445,6 +9511,9 @@ ENDFAKEPROCESSINPUT:
 
 uint8_t  domovethings(void)
 {
+#ifdef PORT_STDL
+    stdl_bench_acc[BENCH_TICS]++;
+#endif
     short i, j;
     uint8_t  ch;
 

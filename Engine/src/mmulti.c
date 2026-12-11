@@ -946,7 +946,7 @@ static int open_udp_socket(int ip, int port)
     if (!set_socket_blockmode(0))
         return(0);
 
-    #if !WIN32 && !__APPLE__
+    #if !WIN32 && !__APPLE__ && !__MINT__
     {
         /* !!! FIXME: Might be Linux (not Unix, not BSD, not WinSock) specific. */
         int flags = 1;

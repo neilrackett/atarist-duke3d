@@ -105,6 +105,16 @@ int   MV_Init( int soundcard, int MixRate, int Voices, int numchannels,
          int samplebits );
 int   MV_Shutdown( void );
 
+#ifdef PORT_STDL
+/* No threads on an Atari: STDL calls audio back from its event pump, so the
+   reverb buffer needs no lock. */
+typedef int SDL_mutex;
+#define SDL_CreateMutex() ((SDL_mutex *)0)
+#define SDL_DestroyMutex(m) ((void)(m))
+#define SDL_mutexP(m) ((void)(m))
+#define SDL_mutexV(m) ((void)(m))
+#endif
+
 //CRITICAL_SECTION reverbCS;
 SDL_mutex* reverbMutex;
 

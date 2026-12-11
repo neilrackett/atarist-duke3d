@@ -6,8 +6,12 @@
 //  Copyright (c) 2012 fabien sanglard. All rights reserved.
 //
 
+#ifdef PORT_STDL
+#include "../audiolib/nomixer.h"
+#else
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_mixer.h>
+#endif
 #include <stdio.h>
 
 #include "../audiolib/music.h"
@@ -19,7 +23,11 @@
  from it and store it in RAM.
 */
 #define KILOBYTE (1024*1024)
+#ifdef PORT_STDL
+uint8_t musicDataBuffer[1];
+#else
 uint8_t musicDataBuffer[100 * KILOBYTE];
+#endif
 
 char  *MUSIC_ErrorString(int ErrorNumber)
 {

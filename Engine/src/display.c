@@ -38,6 +38,15 @@
 #include "draw.h"
 #include "cache.h"
 
+#ifdef PORT_STDL
+/* Atari TT: STDL's SDL2 add-on. The engine draws into an 8-bit surface,
+   which a texture lies over with no copy; each present converts it into
+   TT Low's eight planes. */
+#include <SDL2/SDL_stdl.h>
+#include <SDL2/SDL_stdl_bench.h>
+static void stdl_bench_frame(void);
+#endif
+
 
 /*
  * !!! remove the surface_end checks, for speed's sake. They are a
@@ -175,6 +184,41 @@ static void init_new_res_vars()
 	}
 }
 
+#ifdef PORT_STDL
+static void go_to_new_vid_mode(int w, int h)
+{
+	if (window != NULL)
+	{
+		SDL_FreeSurface(surface);
+		SDL_DestroyTexture(texture);
+		SDL_DestroyRenderer(renderer);
+		SDL_DestroyWindow(window);
+		window = NULL;
+	}
+
+	getvalidvesamodes();
+
+	SDL_SetHint(STDL_SDL2_HINT_PAGES, "3");
+	window = SDL_CreateWindow(titleName, SDL_WINDOWPOS_CENTERED,
+		SDL_WINDOWPOS_CENTERED, w, h, 0);
+	SDL_CHECK_NOT_NULL(window, "create window");
+
+	renderer = SDL_CreateRenderer(window, -1, 0);
+	SDL_CHECK_NOT_NULL(renderer, "create renderer");
+
+	surface = SDL_CreateRGBSurface(0, w, h, 8, 0, 0, 0, 0);
+	SDL_CHECK_NOT_NULL(surface, "create palettized surface");
+
+	/* The surface's palette is the screen's: VBE_setPalette's
+	   SDL_SetPaletteColors on it is staged to the next present. */
+	SDL_CHECK_SUCCESS(STDL_SDL2_SetRenderPalette(renderer, surface->format->palette));
+
+	texture = STDL_SDL2_CreateTextureFrom(renderer, surface->pixels, w, h, surface->pitch);
+	SDL_CHECK_NOT_NULL(texture, "create texture");
+
+	init_new_res_vars();
+}
+#else
 static void go_to_new_vid_mode(int w, int h)
 {
 	if (window != NULL)
@@ -239,7 +283,16 @@ static void go_to_new_vid_mode(int w, int h)
 
 	init_new_res_vars();
 }
+#endif
 
+#ifdef PORT_STDL
+static void present_framebuffer(void)
+{
+	/* The baseline: the whole frame converted every present. */
+	SDL_CHECK_SUCCESS(SDL_RenderCopy(renderer, texture, NULL, NULL));
+	SDL_RenderPresent(renderer);
+}
+#else
 static void present_framebuffer(void)
 {
 	SDL_CHECK_SUCCESS(SDL_BlitSurface(surface, NULL, surface_rgba, NULL));
@@ -248,6 +301,7 @@ static void present_framebuffer(void)
 	SDL_CHECK_SUCCESS(SDL_RenderCopy(renderer, texture, NULL, NULL));
 	SDL_RenderPresent(renderer);
 }
+#endif
 
 static inline int sdl_mouse_button_filter(SDL_MouseButtonEvent const *event)
 {
@@ -291,12 +345,14 @@ static int sdl_mouse_motion_filter(SDL_Event const *event)
 	if (surface == NULL)
 		return(0);
 
+#ifndef PORT_STDL
 	if (event->type == SDL_JOYBALLMOTION)
 	{
 		mouse_relative_x = event->jball.xrel/100;
 		mouse_relative_y = event->jball.yrel/100;
 	}
 	else
+#endif
 	{
 		if (SDL_GetRelativeMouseMode() == SDL_TRUE)
 		{
@@ -400,6 +456,7 @@ static int sdl_key_filter(const SDL_Event *event)
 		return(0);
 	}
 
+#ifndef PORT_STDL
 	if (((event->key.keysym.sym == SDLK_RETURN) ||
 		(event->key.keysym.sym == SDLK_KP_ENTER)) &&
 		(event->key.state == SDL_PRESSED) &&
@@ -418,6 +475,7 @@ static int sdl_key_filter(const SDL_Event *event)
 
 		return(0);
 	}
+#endif
 
 	if (!handle_keypad_enter_hack(event))
 		lastkey = scancodes[event->key.keysym.scancode];
@@ -462,7 +520,9 @@ static int root_sdl_event_filter(const SDL_Event *event)
 				//return(sdl_joystick_button_filter((const SDL_MouseButtonEvent*)event));
 				return 0;
 			}
+#ifndef PORT_STDL
 		case SDL_JOYBALLMOTION:
+#endif
 		case SDL_MOUSEMOTION:
 			return(sdl_mouse_motion_filter(event));
 		case SDL_MOUSEBUTTONUP:
@@ -560,9 +620,15 @@ void _joystick_init(void)
 		return;
 	} /* if */
 
+#ifdef PORT_STDL
+	printf("Joystick initialized. %d axes, %d buttons, %d hats.\n",
+			  SDL_JoystickNumAxes(joystick), SDL_JoystickNumButtons(joystick),
+			  SDL_JoystickNumHats(joystick));
+#else
 	printf("Joystick initialized. %d axes, %d buttons, %d hats, %d balls.\n",
 			  SDL_JoystickNumAxes(joystick), SDL_JoystickNumButtons(joystick),
 			  SDL_JoystickNumHats(joystick), SDL_JoystickNumBalls(joystick));
+#endif
 
 	SDL_JoystickEventState(SDL_QUERY);
 } /* _joystick_init */
@@ -587,7 +653,9 @@ int _joystick_update(void)
 	if (joystick == NULL)
 		return(0);
 
+#ifndef PORT_STDL /* STDL's joystick state is updated by the event pump */
 	SDL_JoystickUpdate();
+#endif
 	return(1);
 } /* _joystick_update */
 
@@ -658,11 +726,19 @@ void _platform_init(int argc, char  **argv, const char  *title, const char  *ico
 {
 	int64_t timeElapsed;
 
+#ifdef PORT_STDL
+	/* STDL's clock is TOS's 200Hz counter, readable only after SDL_Init:
+	   before it, SDL_GetTicks is a bus error in user mode. */
+	SDL_CHECK_SUCCESS( SDL_Init(SDL_INIT_VIDEO) );
+#endif
+
 	// FIX_00061: "ERROR: Two players have the same random ID" too frequent cuz of internet windows times
 	timeElapsed = SDL_GetTicks();
 	srand(timeElapsed&0xFFFFFFFF);
 
+#ifndef PORT_STDL
 	SDL_CHECK_SUCCESS( SDL_Init(SDL_INIT_VIDEO) );
+#endif
 	
 	if (title == NULL)
 		title = "BUILD";
@@ -672,7 +748,9 @@ void _platform_init(int argc, char  **argv, const char  *title, const char  *ico
 
 	output_sdl_versions();
 
+#ifndef PORT_STDL
 	printf("SDL Video Driver: '%s'.\n", SDL_GetCurrentVideoDriver());
+#endif
 }
 
 // Capture BMP of the current frame
@@ -682,10 +760,14 @@ void screencapture(char  *filename)
 //  Use ./screenshots folder. Screenshot code rerwritten. Faster and
 //  makes smaller files. Doesn't freeze or lag the game anymore.
   
+#ifdef PORT_STDL
+	printf("Screenshots are not supported on this build ('%s')\n", filename);
+#else
 	if (SDL_SaveBMP(surface, filename))
 	{
 		printf("SDL failed to save screenshot '%s' (%s)\n", filename, SDL_GetError());
 	}
+#endif
 }
 
 
@@ -721,9 +803,15 @@ int _setgamemode(int32_t daxdim, int32_t daydim)
 	}
 
 	if(!validated){
+#ifdef PORT_STDL
+		printf("Resolution %dx%d unsupported. Changed to 320x200\n", daxdim, daydim);
+		daxdim = 320;
+		daydim = 200;
+#else
 		printf("Resolution %dx%d unsupported. Changed to 640x480\n", daxdim, daydim);
 		daxdim = 640;
 		daydim = 480;
+#endif
 	}
 
 	go_to_new_vid_mode(daxdim, daydim);
@@ -953,6 +1041,11 @@ void getvalidvesamodes(void)
 	already_checked = 1;
 	validmodecnt = 0;
 	vidoption = 1;  /* !!! tmp */
+
+#ifdef PORT_STDL
+	add_vesa_mode(320, 200);
+	add_vesa_mode(320, 240);
+#else
 	
 	// Fill in the standard 4:3 resolutions that the display supports
 	int numModes = SDL_GetNumDisplayModes(0);
@@ -977,6 +1070,7 @@ void getvalidvesamodes(void)
 			add_vesa_mode(stdres[i][0], stdres[i][1]);
 		}
 	}
+#endif
 	
 	/* Now add specific resolutions that the user wants... */
 	add_user_defined_resolution();
@@ -1081,6 +1175,14 @@ void VBE_getPalette(int32_t start, int32_t num, uint8_t* palettebuffer)
 
 	for (i = 0; i < num; i++)
 	{
+#ifdef PORT_STDL
+		*p++ = (Uint8)((sdlp->b * 63) / 255);
+		*p++ = (Uint8)((sdlp->g * 63) / 255);
+		*p++ = (Uint8)((sdlp->r * 63) / 255);
+		*p++ = sdlp->a;
+		sdlp++;
+		continue;
+#endif
 		*p++ = (Uint8)((((float)sdlp->b) / 255.0) * 63.0);
 		*p++ = (Uint8)((((float)sdlp->g) / 255.0) * 63.0);
 		*p++ = (Uint8)((((float)sdlp->r) / 255.0) * 63.0);
@@ -1122,6 +1224,16 @@ void VBE_setPalette(uint8_t  *palettebuffer)
 	memcpy(lastPalette, palettebuffer, 768);
 
 	for (i = 0; i < 256; i++){
+#ifdef PORT_STDL
+		/* No FPU code on this build: soft float here cost every fade step. */
+		sdlp->b = (Uint8) ((p[0] * 255) / 63);
+		sdlp->g = (Uint8) ((p[1] * 255) / 63);
+		sdlp->r = (Uint8) ((p[2] * 255) / 63);
+		sdlp->a = p[3];
+		p += 4;
+		sdlp++;
+		continue;
+#endif
 		sdlp->b = (Uint8) ((((float) *p++) / 63.0) * 255.0);
 		sdlp->g = (Uint8) ((((float) *p++) / 63.0) * 255.0);
 		sdlp->r = (Uint8) ((((float) *p++) / 63.0) * 255.0);
@@ -1200,8 +1312,10 @@ void _updateScreenRect(int32_t x, int32_t y, int32_t w, int32_t h)
 {
 	SDL_Rect rect = { x, y, w, h };
 
+#ifndef PORT_STDL
 	SDL_CHECK_SUCCESS(SDL_BlitSurface(surface, &rect, surface_rgba, &rect));
 	SDL_CHECK_SUCCESS(SDL_UpdateTexture(texture, &rect, surface_rgba->pixels, surface_rgba->pitch));
+#endif
 	SDL_CHECK_SUCCESS(SDL_RenderCopy(renderer, texture, &rect, &rect));
 	SDL_RenderPresent(renderer);
 }
@@ -1215,6 +1329,10 @@ void _nextpage(void)
 	_handle_events();
 
 	present_framebuffer();
+
+#ifdef PORT_STDL
+	stdl_bench_frame();
+#endif
 
 	//sprintf(bmpName,"%d.bmp",counter++);
 	//SDL_SaveBMP(surface,bmpName);
@@ -1624,3 +1742,82 @@ int gettimerfreq(void)
 {
 	return timerticspersec;
 }
+
+#ifdef PORT_STDL
+/*
+ * Frame timing for the Atari baseline. Every BENCH_FRAMES presents, one
+ * line goes to BENCH.LOG: the frames' mean time from present to present,
+ * and of it the present's conversion to planes and its flip (the flip
+ * includes any wait for the display), from STDL's own counters. All at
+ * STDL's 38,400Hz clock. Whatever is left is the game: logic and drawing.
+ */
+#define BENCH_FRAMES 64
+
+/* Filled by the game's main loop: logic, the 3D view, the rest of the
+   frame's drawing (counter ticks), and the logic tics run. */
+uint32_t stdl_bench_acc[4];
+
+uint32_t stdl_bench_now(void)
+{
+	return (uint32_t)SDL_GetPerformanceCounter();
+}
+
+static void bench_ms(char *out, uint32_t ticks, int frames)
+{
+	/* hundredths of a millisecond a frame: ticks * 100000 / 38400 */
+	uint32_t c = (uint32_t)(((uint64_t)ticks * 100000u) / (38400u * (uint32_t)frames));
+	sprintf(out, "%lu.%02lu", (unsigned long)(c / 100), (unsigned long)(c % 100));
+}
+
+static void stdl_bench_frame(void)
+{
+	static Uint64 t0;
+	static int frames;
+	Uint64 now = SDL_GetPerformanceCounter();
+	Uint32 convert, flip, total, fps100, tics;
+	char st[16], sc[16], sf[16], sl[16], sr[16], sx[16], so[16], spt[16];
+	FILE *log;
+
+	if (t0 == 0)
+	{
+		STDL_SDL2_GetPresentTimes(renderer, &convert, &flip, 1);
+		memset(stdl_bench_acc, 0, sizeof(stdl_bench_acc));
+		t0 = now;
+		frames = 0;
+		return;
+	}
+	if (++frames < BENCH_FRAMES)
+		return;
+
+	STDL_SDL2_GetPresentTimes(renderer, &convert, &flip, 1);
+	total = (Uint32)(now - t0);
+	tics = stdl_bench_acc[3];
+	bench_ms(st, total, frames);
+	bench_ms(sc, convert, frames);
+	bench_ms(sf, flip, frames);
+	bench_ms(sl, stdl_bench_acc[0], frames);
+	bench_ms(sr, stdl_bench_acc[1], frames);
+	bench_ms(sx, stdl_bench_acc[2], frames);
+	bench_ms(so, total - convert - flip - stdl_bench_acc[0] - stdl_bench_acc[1] - stdl_bench_acc[2], frames);
+	bench_ms(spt, stdl_bench_acc[0], tics ? (int)tics : 1);
+	fps100 = (Uint32)(((uint64_t)frames * 38400u * 100u) / (total ? total : 1));
+
+	/* Per frame, in ms: all, then logic (with its tics a frame and ms a
+	   tic), the 3D view, the rest of the drawing, STDL's conversion and
+	   flip, and whatever is left (events, timers, the loop itself). */
+	log = fopen("BENCH.LOG", "a");
+	if (log != NULL)
+	{
+		fprintf(log, "clock %lu frames %d ms %s fps %lu.%02lu | logic %s (%lu.%02lu tics, %s/tic) view %s rest %s convert %s flip %s other %s\n",
+			(unsigned long)totalclock, frames, st,
+			(unsigned long)(fps100 / 100), (unsigned long)(fps100 % 100),
+			sl, (unsigned long)(tics * 100 / frames / 100), (unsigned long)(tics * 100 / frames % 100), spt,
+			sr, sx, sc, sf, so);
+		fclose(log);
+	}
+
+	memset(stdl_bench_acc, 0, sizeof(stdl_bench_acc));
+	t0 = SDL_GetPerformanceCounter();
+	frames = 0;
+}
+#endif

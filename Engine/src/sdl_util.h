@@ -148,7 +148,9 @@ inline static void set_sdl_scancodes(uint32_t scancodes[], size_t size)
     scancodes[SDL_SCANCODE_RCTRL] = 0xE01D;
     scancodes[SDL_SCANCODE_KP_DIVIDE] = 0xE035;
     scancodes[SDL_SCANCODE_PRINTSCREEN] = 0xE037; /* SBF - technically incorrect */
+#ifndef PORT_STDL /* STDL's SDL2 has no SysRq key */
     scancodes[SDL_SCANCODE_SYSREQ] = 0xE037; /* SBF - for windows... */
+#endif
     scancodes[SDL_SCANCODE_RALT] = 0xE038;
     scancodes[SDL_SCANCODE_HOME] = 0xE047;
     scancodes[SDL_SCANCODE_UP] = 0xE048;

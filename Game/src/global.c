@@ -777,6 +777,7 @@ void SwapIntelShortArray(short *s, int num)
  */
  
 #if UNIX
+#ifndef __MINT__ /* MiNTlib's <string.h> has strlwr and strupr */
 uint8_t  *strlwr(uint8_t  *s)
 {
 	uint8_t  *p = s;
@@ -800,6 +801,7 @@ uint8_t  *strupr(uint8_t  *s)
 	
 	return s;
 }
+#endif /* !__MINT__ */
 	
 uint8_t  *itoa(int value, uint8_t  *string, int radix)
 {

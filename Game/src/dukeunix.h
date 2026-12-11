@@ -91,4 +91,8 @@ void _dos_getdate(struct dosdate_t *date);
 
 #define getch getchar
 
+#ifdef __MINT__
+int32_t filelength(int32_t fd); /* filesystem.c */
+#endif
+
 #endif

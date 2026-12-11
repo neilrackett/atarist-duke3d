@@ -19,7 +19,7 @@
 
 uint16_t _swap16(uint16_t D);
 unsigned int _swap32(unsigned int D);
-#if defined(PLATFORM_MACOSX) && defined(__ppc__)
+#if (defined(PLATFORM_MACOSX) && defined(__ppc__)) || defined(__m68k__)
 #define PLATFORM_BIGENDIAN 1
 #define BUILDSWAP_INTEL16(x) _swap16(x)
 #define BUILDSWAP_INTEL32(x) _swap32(x)

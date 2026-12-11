@@ -73,8 +73,13 @@ int32 FullScreen = 0;
 // Screen variables
 //
 
+#ifdef PORT_STDL
+int32 ScreenWidth = 320; // STDL's SDL2 shows 320x240 at most
+int32 ScreenHeight = 200;
+#else
 int32 ScreenWidth = 640;
 int32 ScreenHeight = 480;
+#endif
 
 //
 // Mouse variables
@@ -653,6 +658,13 @@ void CONFIG_ReadSetup( void )
    SCRIPT_GetNumber( scripthandle, "Screen Setup", "Messages",&ud.fta_on);
    SCRIPT_GetNumber( scripthandle, "Screen Setup", "ScreenWidth",&ScreenWidth);
    SCRIPT_GetNumber( scripthandle, "Screen Setup", "ScreenHeight",&ScreenHeight);
+#ifdef PORT_STDL
+   if (ScreenWidth != 320 || (ScreenHeight != 200 && ScreenHeight != 240))
+   {
+       ScreenWidth = 320;
+       ScreenHeight = 200;
+   }
+#endif
    SCRIPT_GetNumber( scripthandle, "Screen Setup", "FullScreen",&FullScreen);
    SCRIPT_GetNumber( scripthandle, "Screen Setup", "ScreenGamma",&ud.brightness);
    SCRIPT_GetNumber( scripthandle, "Screen Setup", "ScreenSize",&ud.screen_size);
@@ -699,6 +711,11 @@ void CONFIG_ReadSetup( void )
 	    FXDevice = SC_SoundScape;
 
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "MusicDevice",&MusicDevice);
+#ifdef PORT_STDL
+   // No SDL_mixer behind STDL's SDL2: the Atari build runs silent for now.
+   FXDevice = SC_Unknown;
+   MusicDevice = SC_Unknown;
+#endif
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "FXVolume",&FXVolume);
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "MusicVolume",&MusicVolume);
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "SoundToggle",&SoundToggle);

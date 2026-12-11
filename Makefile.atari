@@ -1,0 +1,97 @@
+# Atari TT build through STDL's SDL2 add-on (extern/stdl).
+#
+#   STCMD_NO_TTY=1 stcmd make -f Makefile.atari
+#
+# Compiled for the 68030 (a TT's CPU) so the engine's 32x32->64 fixed-point
+# multiplies are a muls.l rather than a libgcc call, with soft float, and
+# linked -m68000 against the toolchain's 68000 libraries, as STDL's SDL2
+# add-on wants. The result is dist/DUKE3D.TOS; put DUKE3D.GRP beside it.
+
+STDL     = extern/stdl
+CROSS    = m68k-atari-mint-
+CC       = $(CROSS)gcc
+CPU     ?= -m68030
+CFLAGS   = -O2 -fomit-frame-pointer -std=gnu99 $(CPU) -msoft-float \
+           -fno-strict-aliasing -fcommon -Wall -Wno-unused -Wno-pointer-sign \
+           -Werror=implicit-function-declaration -MMD -MP \
+           -DUNIX -DPORT_STDL -DCHECK_XDUKE_REV \
+           -I$(STDL)/addons/sdl2/include -I$(STDL)/include -IEngine/src \
+           $(EXTRA_CFLAGS)
+OBJDIR   = build-atari
+TARGET   = dist/DUKE3D.TOS
+
+ENGINE_SRCS = \
+	Engine/src/cache.c \
+	Engine/src/display.c \
+	Engine/src/draw.c \
+	Engine/src/engine.c \
+	Engine/src/filesystem.c \
+	Engine/src/fixedPoint_math.c \
+	Engine/src/mmulti.c \
+	Engine/src/tiles.c
+
+GAME_SRCS = \
+	Game/src/actors.c \
+	Game/src/animlib.c \
+	Game/src/config.c \
+	Game/src/console.c \
+	Game/src/control.c \
+	Game/src/cvar_defs.c \
+	Game/src/cvars.c \
+	Game/src/game.c \
+	Game/src/gamedef.c \
+	Game/src/global.c \
+	Game/src/keyboard.c \
+	Game/src/menues.c \
+	Game/src/player.c \
+	Game/src/premap.c \
+	Game/src/rts.c \
+	Game/src/scriplib.c \
+	Game/src/sector.c \
+	Game/src/sounds.c \
+	Game/src/audiolib/dpmi.c \
+	Game/src/audiolib/dsl.c \
+	Game/src/audiolib/fx_man.c \
+	Game/src/audiolib/ll_man.c \
+	Game/src/audiolib/multivoc.c \
+	Game/src/audiolib/mv_mix.c \
+	Game/src/audiolib/mvreverb.c \
+	Game/src/audiolib/pitch.c \
+	Game/src/midi/sdl_midi.c
+
+SRCS = $(ENGINE_SRCS) $(GAME_SRCS)
+OBJS = $(SRCS:%.c=$(OBJDIR)/%.o)
+
+STDL_LIBS = $(STDL)/libstdl-sdl2.a $(STDL)/libstdl.a
+STDL_SRCS = $(wildcard $(STDL)/src/*.c $(STDL)/include/stdl/*.h \
+                       $(STDL)/lib/xpad/src/*.c \
+                       $(STDL)/addons/sdl2/src/*.c $(STDL)/addons/sdl2/src/*.h \
+                       $(STDL)/addons/sdl2/include/SDL2/*.h)
+
+all: $(TARGET)
+
+$(STDL_LIBS): $(STDL_SRCS)
+	$(MAKE) -C $(STDL) libstdl-sdl2.a libstdl.a
+
+# gcc 4.6.4 stops with an internal error in fixup_reorder_chain on rts.c at
+# any optimisation level; it runs once, at start-up.
+$(OBJDIR)/Game/src/rts.o: CFLAGS += -O0
+
+$(OBJDIR)/%.o: %.c
+	@mkdir -p $(dir $@)
+	$(CC) $(CFLAGS) -c -o $@ $<
+
+# build-atari/DUKE3D.SYM keeps the symbols (for Hatari's profiler and for
+# reading a crash's address); the program itself is stripped.
+$(TARGET): $(OBJS) $(STDL_LIBS)
+	@mkdir -p $(dir $@)
+	$(CC) -m68000 -o $(OBJDIR)/DUKE3D.SYM $(OBJS) $(STDL_LIBS) -lm
+	cp $(OBJDIR)/DUKE3D.SYM $@
+	$(CROSS)strip $@
+	$(CROSS)flags --mfastram --mfastload --mfastalloc $@
+
+clean:
+	rm -rf $(OBJDIR) $(TARGET)
+
+-include $(OBJS:.o=.d)
+.PHONY: all clean

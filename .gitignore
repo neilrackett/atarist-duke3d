@@ -4,3 +4,6 @@ lib
 
 duke3d.cfg
 duke3d.grp
+build-atari/
+dist/
+tmp/

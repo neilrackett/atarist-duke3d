@@ -5,8 +5,12 @@
 #include "dsl.h"
 #include "util.h"
 
+#ifdef PORT_STDL
+#include "nomixer.h"
+#else
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_mixer.h>
+#endif
 
 extern volatile int MV_MixPage;
 
