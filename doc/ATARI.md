@@ -39,6 +39,13 @@ With the accelerator, a TT's frame is the game's logic (12.4 ms a tic),
 the view's copy and records (18.8 ms), the weapon and status bar (15 ms),
 STDL's conversion to the screen (22 ms) and the rest of its work (10 ms).
 
+The whole of `DEMO2.DMO` runs at 85.7 ms a frame (11.7 fps) on a TT with
+the accelerator, and the whole of `DEMO1.DMO` at 116.5 (8.6). DEMO1's
+player dies two thirds of the way through, and a dead player's view is
+tilted. The accelerator draws a tilted view at 160 by 160, as the game's
+own low detail does, and the TT turns it onto the screen with
+`rotatesprite`, at about 85 ms a frame.
+
 A real TT takes about 2.3 times as long as Hatari's (STDL's CPUCHK, from a
 real machine), so:
 
@@ -88,6 +95,7 @@ practical ceiling of this design.
   - the view is one frame behind the game;
   - most tiles go to the RP2040 at half size: a level wants about 2 MB of art, and its flash has about 790 KB for it;
   - views taller than 200 rows (320x240 with a large view) are drawn by the Atari;
+  - a tilted view (when the player is dead, hit or looking aside) is drawn at 160 by 160 and turned by the Atari, which is coarser and slower than the usual view;
   - the RP2040's RAM holds 384 walls in view, where the demos want 81 at most. A frame past that leaves walls out, and `BENCH.LOG`'s SidecarT line says it "ran out of" something.
 - **No sound or music:** they are stubbed out.
 - **The ST build** shows the screen in 16 colours from STDL's experimental

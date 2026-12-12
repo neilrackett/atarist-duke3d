@@ -548,6 +548,7 @@ static uint8_t sc_seen[MD_SEEN_BYTES];
 static unsigned short sc_seq, sc_inflight;
 static uint8_t *if_dst;
 static int32_t if_pitch, if_w, if_h;
+static int if_twice;
 
 /* the stats: frames, the wait for the cartridge (in HZ200 ticks), its
    drawing time, the words sent, the most sprites */
@@ -875,6 +876,7 @@ static unsigned short dbl[256];
 static int fr_ok;
 static uint8_t *fr_dst;
 static int32_t fr_pitch, fr_w, fr_h;
+static int fr_twice; /* doubled across (the half view), or as it is */
 static unsigned short fr_wait_seq;
 
 /* in supervisor mode: this frame's records, in parts */
@@ -905,7 +907,8 @@ static long send_frame(void)
 }
 
 /* in supervisor mode: the wait for frame fr_wait_seq, then (fr_dst not
-   NULL) its view onto the screen, and its sectors drawn and tiles used */
+   NULL) its view onto the screen or into the tile, and its sectors drawn
+   and tiles used */
 static long collect_frame(void)
 {
 	unsigned long t;
@@ -934,7 +937,24 @@ static long collect_frame(void)
 		   table is read from the cache. Off again for the polling. */
 		if (sc_cpu >= 20)
 			sc_cacr_put(bus_cacr | CACR_CD);
-		if (((uintptr_t)fr_dst & 1) == 0 && sc_cpu >= 20)
+		if (!fr_twice)
+			/* as it is: each word's bytes the other way round */
+			for (y = 0; y < fr_h; y++)
+			{
+				const uint16_t *s =
+					(const uint16_t *)(src + y * MD_VIEW_PITCH);
+				uint8_t *d = fr_dst + y * fr_pitch;
+				int32_t x;
+				for (x = 0; x < words; x++)
+				{
+					const uint16_t v = s[x];
+					d[2 * x] = (uint8_t)v;
+					d[2 * x + 1] = (uint8_t)(v >> 8);
+				}
+				if (fr_w & 1)
+					d[fr_w - 1] = src[y * MD_VIEW_PITCH + ((fr_w - 1) ^ 1)];
+			}
+		else if (((uintptr_t)fr_dst & 1) == 0 && sc_cpu >= 20)
 			sc_copy_double030(src, fr_dst, fr_h, words,
 			                  MD_VIEW_PITCH - words * 2,
 			                  fr_pitch - words * 4, dbl);
@@ -951,7 +971,7 @@ static long collect_frame(void)
 					fr_dst[y * fr_pitch + 2 * x + 1] =
 						src[y * MD_VIEW_PITCH + (x ^ 1)];
 			}
-		if (fr_w & 1)
+		if ((fr_w & 1) && fr_twice)
 			for (y = 0; y < fr_h; y++)
 				fr_dst[y * fr_pitch + 2 * (fr_w - 1)] =
 				fr_dst[y * fr_pitch + 2 * (fr_w - 1) + 1] =
@@ -969,9 +989,10 @@ static long collect_frame(void)
 }
 
 static int collect(unsigned short seq, uint8_t *dst, int32_t pitch,
-                   int32_t w, int32_t h)
+                   int32_t w, int32_t h, int twice)
 {
 	fr_wait_seq = seq;
+	fr_twice = twice;
 	fr_dst = dst;
 	fr_pitch = pitch;
 	fr_w = w;
@@ -988,14 +1009,35 @@ static int collect(unsigned short seq, uint8_t *dst, int32_t pitch,
 	return 1;
 }
 
+/* where the view goes: doubled across onto the screen in the half view
+   (halfview.c), or as it is into the tile setviewtotile drawrooms into
+   (the tilted view) */
+static int view_dest(uint8_t **dst, int32_t *pitch, int32_t *w, int32_t *h,
+                     int *twice)
+{
+	if (halfview_dest(dst, pitch, w, h))
+	{
+		*twice = 1;
+		return 1;
+	}
+	if (setviewcnt == 0)
+		return 0;
+	*dst = frameplace + ylookup[windowy1] + windowx1;
+	*pitch = ylookup[1];
+	*w = windowx2 - windowx1 + 1;
+	*h = windowy2 - windowy1 + 1;
+	*twice = 0;
+	return 1;
+}
+
 int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
              short sect, int32_t smoothratio)
 {
 	uint8_t *dst;
 	int32_t pitch, w, h;
-	int i;
+	int i, twice;
 
-	if (!sc_active() || !halfview_dest(&dst, &pitch, &w, &h) ||
+	if (!sc_active() || !view_dest(&dst, &pitch, &w, &h, &twice) ||
 	    w < 2 || w > MD_VIEW_MAX_W || h < 1 || h > MD_VIEW_MAX_H)
 		return 0;
 	updatesector(x, y, &sect);
@@ -1006,11 +1048,11 @@ int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
 			dbl[i] = (unsigned short)(i * 0x101);
 
 	if (sc_inflight && !sc_sync && dst == if_dst && pitch == if_pitch &&
-	    w == if_w && h == if_h)
+	    w == if_w && h == if_h && twice == if_twice)
 	{
 		/* the last frame onto the screen, then this one sent, for the
 		   cartridge to draw while the Atari runs the next */
-		if (!collect(sc_inflight, dst, pitch, w, h))
+		if (!collect(sc_inflight, dst, pitch, w, h, twice))
 			return 0;
 		make_frame(x, y, z, ang, horiz, sect, smoothratio, w, h);
 		Supexec(send_frame);
@@ -1024,7 +1066,7 @@ int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
 	else
 	{
 		/* the first frame, or the view moved: this one drawn and waited for */
-		if (sc_inflight && !collect(sc_inflight, NULL, 0, 0, 0))
+		if (sc_inflight && !collect(sc_inflight, NULL, 0, 0, 0, 0))
 			return 0;
 		make_frame(x, y, z, ang, horiz, sect, smoothratio, w, h);
 		Supexec(send_frame);
@@ -1034,7 +1076,7 @@ int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
 			return 0;
 		}
 		sc_inflight = 0;
-		if (!collect(sc_seq, dst, pitch, w, h))
+		if (!collect(sc_seq, dst, pitch, w, h, twice))
 			return 0;
 		if (!sc_sync)
 		{
@@ -1053,8 +1095,18 @@ int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
 	if_pitch = pitch;
 	if_w = w;
 	if_h = h;
-	halfview_filled();
+	if_twice = twice;
+	if (twice)
+		halfview_filled();
 	return 1;
+}
+
+static unsigned long st_missed[3];
+
+void sc_missed(int why)
+{
+	if (why >= 0 && why < 3)
+		st_missed[why]++;
 }
 
 void sc_stats(char *buf, int size)
@@ -1066,9 +1118,12 @@ void sc_stats(char *buf, int size)
 	}
 	snprintf(buf, size,
 	         "%s\nSidecarT: %lu frames, waited %lu ms a frame, drew in %lu us, "
-	         "%lu words sent, most sprites %lu, ran out of %04x",
+	         "%lu words sent, most sprites %lu, ran out of %04x; the TT drew "
+	         "%lu for a camera, %lu tilted, %lu others",
 	         sc_said, st_frames, st_wait * 5 / st_frames,
-	         st_render / st_frames, st_words / st_frames, st_sprites, st_ovf);
+	         st_render / st_frames, st_words / st_frames, st_sprites, st_ovf,
+	         st_missed[SC_MISS_CAMERA], st_missed[SC_MISS_TILT],
+	         st_missed[SC_MISS_VIEW]);
 }
 
 #endif /* SIDECART */

@@ -34,9 +34,17 @@ void sc_mark_tiles(void);
 int sc_active(void);
 
 /* In place of drawrooms, animatesprites and drawmasks, inside the half
-   view (halfview.c): 1 if the cartridge drew the view, 0 if the TT must. */
+   view (halfview.c) or the tile of a tilted view (setviewtotile, at most
+   MD_VIEW_MAX_W by MD_VIEW_MAX_H): 1 if the cartridge drew the view, 0
+   if the TT must. */
 int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
              short sect, int32_t smoothratio);
+
+/* A frame the TT drew while the cartridge was up, and why. */
+#define SC_MISS_CAMERA 0 /* a security camera's view */
+#define SC_MISS_TILT 1   /* the view tilted (hit, or dead) */
+#define SC_MISS_VIEW 2   /* a view it can't draw (too tall, a capture) */
+void sc_missed(int why);
 
 /* A line about the last frames, for BENCH.LOG; empty without one. */
 void sc_stats(char *buf, int size);

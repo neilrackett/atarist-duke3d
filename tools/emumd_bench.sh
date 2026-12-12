@@ -36,7 +36,8 @@ TOS=${TOS:-$ROOT/tmp/tos/etos512uk.img}
 FW=$ROOT/sidecart/build/duke3d-accelerator.mdfw
 RUN=$ROOT/tmp/emu/$NAME
 
-rm -rf "$RUN/hd"
+# the last run's log too: its end would end this run as it starts
+rm -rf "$RUN/hd" "$RUN/hatari.log" "$RUN/run.out"
 mkdir -p "$RUN/hd" "$RUN/sd/duke3d"
 cp "$PROG" "$RUN/hd/$(basename "$PROG")"
 for f in "$ROOT"/dist/DUKE3D.GRP "$ROOT"/dist/DEMO*.DMO; do

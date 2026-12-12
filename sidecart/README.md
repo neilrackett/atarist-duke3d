@@ -75,7 +75,10 @@ So the view is a frame behind the game. The sectors the RP2040 drew come
 back with the view, for the next frame's sprites and the automap, and so
 do the tiles it used, for the game's `gotpic`.
 
-Mirrors and SE40's rooms over rooms are not drawn with the cartridge.
+Mirrors and SE40's rooms over rooms are not drawn with the cartridge. A
+tilted view (when the player is dead, hit or looking aside) is drawn at
+160 by 160, as the game's own low detail draws it, and the TT turns it
+onto the screen.
 
 ## Speed
 

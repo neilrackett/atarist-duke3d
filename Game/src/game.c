@@ -3257,6 +3257,11 @@ void displayrooms(short snum,int32_t smoothratio)
 #ifdef PORT_STDL
     int halfdetail = 0;
 #endif
+#ifdef SIDECART
+    int sc_drawn, sc_tilt = 0;
+#endif
+    /* the tilted view's tile at half the size (1) or whole (0) */
+    int tiltshift = 1-ud.detail;
 
     p = &ps[snum];
 
@@ -3287,6 +3292,9 @@ void displayrooms(short snum,int32_t smoothratio)
         spritetype *s;
 
         s = &sprite[ud.camerasprite];
+#ifdef SIDECART
+        if (sc_active()) sc_missed(SC_MISS_CAMERA);
+#endif
 
         if(s->yvel < 0) s->yvel = -100;
         else if(s->yvel > 199) s->yvel = 300;
@@ -3331,18 +3339,23 @@ void displayrooms(short snum,int32_t smoothratio)
         else if( ( ud.screen_tilting && p->rotscrnang ) || ud.detail==0 )
         {
                 if (ud.screen_tilting) tang = p->rotscrnang; else tang = 0;
+#ifdef SIDECART
+                /* the cartridge draws it, at the size low detail does */
+                if (sc_active())
+                    sc_tilt = 1, tiltshift = 1;
+#endif
 
                 tiles[MAXTILES-2].lock = 255;
                 if (tiles[MAXTILES-2].data == NULL)
                     allocache(&tiles[MAXTILES-2].data,320L*320L,&tiles[MAXTILES-2].lock);
                 if ((tang&1023) == 0)
-                    setviewtotile(MAXTILES-2,200L>>(1-ud.detail),320L>>(1-ud.detail));
+                    setviewtotile(MAXTILES-2,200L>>tiltshift,320L>>tiltshift);
                 else
-                    setviewtotile(MAXTILES-2,320L>>(1-ud.detail),320L>>(1-ud.detail));
+                    setviewtotile(MAXTILES-2,320L>>tiltshift,320L>>tiltshift);
                 if ((tang&1023) == 512)
                 {     //Block off unscreen section of 90ø tilted screen
-                    j = ((320-60)>>(1-ud.detail));
-                    for(i=(60>>(1-ud.detail))-1;i>=0;i--)
+                    j = ((320-60)>>tiltshift);
+                    for(i=(60>>tiltshift)-1;i>=0;i--)
                     {
                         startumost[i] = 1; startumost[i+j] = 1;
                         startdmost[i] = 0; startdmost[i+j] = 0;
@@ -3419,7 +3432,7 @@ void displayrooms(short snum,int32_t smoothratio)
 
 #ifdef SIDECART
         /* the cartridge draws the view: no mirrors, no SE40 rooms */
-        if (halfdetail && sc_active())
+        if ((halfdetail || sc_tilt) && sc_active())
             gotpic[MIRROR>>3] &= ~(1<<(MIRROR&7));
         else
 #endif
@@ -3456,7 +3469,11 @@ void displayrooms(short snum,int32_t smoothratio)
         }
 
 #ifdef SIDECART
-        if (!(halfdetail && sc_frame(cposx,cposy,cposz,cang,choriz,sect,smoothratio)))
+        sc_drawn = (halfdetail || sc_tilt) &&
+                   sc_frame(cposx,cposy,cposz,cang,choriz,sect,smoothratio);
+        if (!sc_drawn && sc_active())
+            sc_missed(sc_tilt ? SC_MISS_TILT : SC_MISS_VIEW);
+        if (!sc_drawn)
 #endif
         {
         drawrooms(cposx,cposy,cposz,cang,choriz,sect);
@@ -3481,7 +3498,7 @@ void displayrooms(short snum,int32_t smoothratio)
             tiles[MAXTILES-2].animFlags &= 0xff0000ff;
             i = (tang&511); if (i > 256) i = 512-i;
             i = sintable[i+512]*8 + sintable[i]*5L;
-            if ((1-ud.detail) == 0) i >>= 1;
+            if (tiltshift == 0) i >>= 1;
             rotatesprite(160<<16,100<<16,i,tang+512,MAXTILES-2,0,0,4+2+64,windowx1,windowy1,windowx2,windowy2);
             tiles[MAXTILES-2].lock = 199;
         }
