@@ -145,7 +145,9 @@ void stdl_bench_start(void)
 	if (stdl_bench_check)
 	{
 		td_tichash = malloc(MAX_HASHES * sizeof(uint32_t));
-		td_frmhash = malloc(MAX_HASHES * sizeof(uint32_t));
+		/* +nodraw shows no frames */
+		if (!stdl_bench_nodraw)
+			td_frmhash = malloc(MAX_HASHES * sizeof(uint32_t));
 	}
 	if (td_renderer != NULL)
 		STDL_SDL2_GetPresentTimes(td_renderer, &convert, &flip, 1);
@@ -163,10 +165,12 @@ void stdl_bench_start(void)
 	}
 }
 
-void stdl_bench_tic(uint32_t hash)
+int32_t stdl_bench_tic(uint32_t hash)
 {
-	if (td_tichash != NULL && td_ntic < MAX_HASHES)
-		td_tichash[td_ntic++] = hash;
+	if (td_tichash == NULL || td_ntic >= MAX_HASHES)
+		return -1;
+	td_tichash[td_ntic] = hash;
+	return (int32_t)td_ntic++;
 }
 
 int stdl_bench_running(void)
@@ -200,7 +204,7 @@ void stdl_bench_on_finish(void (*fn)(void))
 {
 	int i;
 	for (i = 0; i < 4; i++)
-		if (bench_on_finish[i] == NULL || bench_on_finish[i] == fn)
+		if (bench_on_finish[i] == NULL)
 		{
 			bench_on_finish[i] = fn;
 			return;

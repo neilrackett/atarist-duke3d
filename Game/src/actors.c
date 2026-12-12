@@ -35,7 +35,7 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #include <stdio.h>
 #include <stdlib.h>
 static uint32_t lp_t[5][MAXTILES], lp_n[5][MAXTILES];
-static uint32_t lp_last; static int lp_cat = -1, lp_key, lp_reg;
+static uint32_t lp_last; static int lp_cat = -1, lp_key;
 static void lp_dump(void)
 {
 	FILE *f = fopen("LOGPROF.TXT", "w");
@@ -47,8 +47,12 @@ static void lp_dump(void)
 				fprintf(f, "%d %d %lu %lu\n", c, k, (unsigned long)lp_t[c][k], (unsigned long)lp_n[c][k]);
 	fclose(f);
 }
+__attribute__((constructor)) static void lp_init(void)
+{
+	stdl_bench_on_finish(lp_dump);
+}
 #define LP_FLUSH(_n) do { if (lp_cat >= 0) { lp_t[lp_cat][lp_key] += (_n) - lp_last; lp_n[lp_cat][lp_key]++; } } while (0)
-#define LP_ITER(c,k) do { uint32_t _n = stdl_bench_now(); if (!lp_reg) { lp_reg = 1; stdl_bench_on_finish(lp_dump); } LP_FLUSH(_n); lp_cat = (c); lp_key = (k); lp_last = _n; } while (0)
+#define LP_ITER(c,k) do { uint32_t _n = stdl_bench_now(); LP_FLUSH(_n); lp_cat = (c); lp_key = (k); lp_last = _n; } while (0)
 #define LP_END() do { uint32_t _n = stdl_bench_now(); LP_FLUSH(_n); lp_cat = -1; } while (0)
 #define LP_KEY(k) (lp_key = (k))
 #else
@@ -980,10 +984,8 @@ void ms(short i)
 static int movefta_near(short i, short p, int32_t x)
 {
     int32_t px, py, sx, sy;
-    short j, psect, ssect;
+    short j, psect;
     spritetype *s = &sprite[i];
-
-    ssect = psect = s->sectnum;
 
     hittype[i].timetosleep++;
     if( hittype[i].timetosleep >= (x>>8) )
@@ -1116,9 +1118,7 @@ void movefta(void)
         nexti = nextspritestat[i];
 
         s = &sprite[i];
-        LP_ITER(2, 0);
         p = findplayer(s,&x);
-        if (sprite[ps[p].i].extra > 0 && x < 30000) LP_KEY(1);
 
         ssect = psect = s->sectnum;
 
@@ -1133,13 +1133,6 @@ void movefta(void)
                     {
                         px = ps[p].oposx+64-(TRAND&127);
                         py = ps[p].oposy+64-(TRAND&127);
-#ifdef PORT_STDL
-                        /* Only whether (px,py) is in a sector counts here,
-                           which is the same from any sector updatesector
-                           starts at; the player's is near, where the
-                           actor's often has it search every sector. */
-                        psect = ps[p].cursectnum;
-#endif
                         updatesector(px,py,&psect);
                         if(psect == -1)
                         {
@@ -1148,15 +1141,12 @@ void movefta(void)
                         }
                         sx = s->x+64-(TRAND&127);
                         sy = s->y+64-(TRAND&127);
-#ifndef PORT_STDL
-                        /* (px,py) again, so never -1 where the first was not */
                         updatesector(px,py,&ssect);
                         if(ssect == -1)
                         {
                             i = nexti;
                             continue;
                         }
-#endif
                         j = cansee(sx,sy,s->z-(TRAND%(52<<8)),s->sectnum,px,py,ps[p].oposz-(TRAND%(32<<8)),ps[p].cursectnum);
                     }
                     else
@@ -1205,7 +1195,6 @@ void movefta(void)
         }
         i = nexti;
     }
-    LP_END();
 }
 
 #endif
@@ -5174,7 +5163,7 @@ void moveeffectors(void)   //STATNUM 3
     walltype *wal;
 
 #ifdef PORT_STDL
-    uint16_t inserted = insertedspritestat[3];
+    uint16_t inserted = insertedsprites;
     int any29 = 0;
 #endif
 
@@ -5188,7 +5177,8 @@ void moveeffectors(void)   //STATNUM 3
 
 #ifdef PORT_STDL
         /* Effectors with nothing to do this tic, as their cases below
-           find, go on without the rest of this set-up */
+           find, go on without the rest of this set-up: after it (st and
+           t then set once), the Falcon's logic ran 4% slower */
         st = s->lotag;
         t = &hittype[i].temp_data[0];
         switch(st)
@@ -7422,8 +7412,8 @@ void moveeffectors(void)   //STATNUM 3
          //Sloped sin-wave floors!
 #ifdef PORT_STDL
      /* Only an effector with lotag 29 needs this: the loop above met
-        none, and none came into the list (no code makes one later) */
-     if(any29 || insertedspritestat[3] != inserted)
+        none, and put no sprite anywhere, so none came into the list */
+     if(any29 || insertedsprites != inserted)
 #endif
      for(i=headspritestat[3];i>=0;i=nextspritestat[i])
      {

@@ -8298,114 +8298,99 @@ static void port_settings(void)
    play with its actor's record, every sector and wall as the effectors
    move and light them, what is animating, the players and the random
    seed. A change to the logic that plays the same game gives the same
-   hashes (tools/logic_bench.sh). */
-static uint32_t bench_state_hash(void)
+   hashes (tools/logic_bench.sh). With f, each value hashed goes to it
+   too, in hex after its name, a line a sprite, sector, wall, animation
+   and player (two names with a dot: two values in one). Inline in the
+   two below, so the hash has no test of f: gcc 4.6's took 6 ms more a
+   frame with one. The hash is kept out of the timedemo's loop, as the
+   game's code moved by it ran 1% slower. */
+static inline __attribute__((always_inline)) uint32_t bench_state(FILE *f)
 {
 	uint32_t h = 5381;
 	int32_t i;
+	int k;
 
-#define BH(v) (h = (h << 5) + h + (uint32_t)(v))
+#define BH(name, v) do { uint32_t v_ = (uint32_t)(v); \
+		h = (h << 5) + h + v_; \
+		if (f) fprintf(f, name " %lx ", (unsigned long)v_); } while (0)
+#define BLINE(name) do { if (f) fprintf(f, "\n" name " %lx ", (unsigned long)i); } while (0)
 	for (i = 0; i < MAXSPRITES; i++)
 	{
 		const spritetype *s = &sprite[i];
+		const struct weaponhit *t;
 		if (s->statnum >= MAXSTATUS)
 			continue;
-		BH(i);
-		BH(s->x); BH(s->y); BH(s->z);
-		BH((s->ang << 16) | (uint16_t)s->picnum);
-		BH((s->sectnum << 16) | (uint16_t)s->statnum);
-		BH((s->extra << 16) | (uint16_t)s->cstat);
-		BH((s->xvel << 16) | (uint16_t)s->zvel);
-		BH((s->yvel << 16) | (uint16_t)s->owner);
-		BH((s->lotag << 16) | (uint16_t)s->hitag);
-		BH(((uint32_t)(uint8_t)s->shade << 24) | ((uint32_t)s->pal << 16) |
+		t = &hittype[i];
+		BH("\nsprite", i);
+		BH("x", s->x); BH("y", s->y); BH("z", s->z);
+		BH("ang.pic", (s->ang << 16) | (uint16_t)s->picnum);
+		BH("sect.stat", (s->sectnum << 16) | (uint16_t)s->statnum);
+		BH("extra.cstat", (s->extra << 16) | (uint16_t)s->cstat);
+		BH("xvel.zvel", (s->xvel << 16) | (uint16_t)s->zvel);
+		BH("yvel.owner", (s->yvel << 16) | (uint16_t)s->owner);
+		BH("lo.hi", (s->lotag << 16) | (uint16_t)s->hitag);
+		BH("shade.pal.xrep.yrep",
+		   ((uint32_t)(uint8_t)s->shade << 24) | ((uint32_t)s->pal << 16) |
 		   ((uint32_t)s->xrepeat << 8) | s->yrepeat);
-		{
-			const struct weaponhit *t = &hittype[i];
-			int k;
-			for (k = 0; k < 6; k++)
-				BH(t->temp_data[k]);
-			BH((t->timetosleep << 16) | (uint16_t)t->extra);
-			BH(t->floorz); BH(t->ceilingz);
-			BH((t->picnum << 16) | (uint16_t)t->owner);
-		}
+		for (k = 0; k < 6; k++)
+			BH("t", t->temp_data[k]);
+		BH("sleep.extra", (t->timetosleep << 16) | (uint16_t)t->extra);
+		BH("floorz", t->floorz); BH("ceilingz", t->ceilingz);
+		BH("pic.owner", (t->picnum << 16) | (uint16_t)t->owner);
 	}
 	for (i = 0; i < numsectors; i++)
 	{
-		BH(sector[i].floorz);
-		BH(sector[i].ceilingz);
-		BH(((uint32_t)(uint8_t)sector[i].floorshade << 24) |
+		BLINE("sector");
+		BH("floorz", sector[i].floorz);
+		BH("ceilingz", sector[i].ceilingz);
+		BH("floorshade.ceilingshade.lo",
+		   ((uint32_t)(uint8_t)sector[i].floorshade << 24) |
 		   ((uint32_t)(uint8_t)sector[i].ceilingshade << 16) |
 		   (uint16_t)sector[i].lotag);
-		BH((sector[i].floorpicnum << 16) | (uint16_t)sector[i].ceilingpicnum);
-		BH((sector[i].floorstat << 16) | (uint16_t)sector[i].ceilingstat);
+		BH("floorpic.ceilingpic", (sector[i].floorpicnum << 16) | (uint16_t)sector[i].ceilingpicnum);
+		BH("floorstat.ceilingstat", (sector[i].floorstat << 16) | (uint16_t)sector[i].ceilingstat);
 	}
 	for (i = 0; i < numwalls; i++)
 	{
-		BH(wall[i].x); BH(wall[i].y);
-		BH((wall[i].picnum << 16) | (uint16_t)wall[i].cstat);
-		BH(((uint32_t)(uint8_t)wall[i].shade << 24) | wall[i].pal);
+		BLINE("wall");
+		BH("x", wall[i].x); BH("y", wall[i].y);
+		BH("pic.cstat", (wall[i].picnum << 16) | (uint16_t)wall[i].cstat);
+		BH("shade.pal", ((uint32_t)(uint8_t)wall[i].shade << 24) | wall[i].pal);
 	}
 	for (i = 0; i < animatecnt; i++)
-		BH(animategoal[i]);
+	{
+		BLINE("animation");
+		BH("goal", animategoal[i]);
+	}
 	for (i = connecthead; i >= 0; i = connectpoint2[i])
 	{
-		BH(ps[i].posx); BH(ps[i].posy); BH(ps[i].posz);
-		BH(ps[i].ang); BH(ps[i].horiz);
-		BH(ps[i].curr_weapon);
-		BH(sprite[ps[i].i].extra);
-		BH(ps[i].ammo_amount[ps[i].curr_weapon]);
+		BLINE("player");
+		BH("x", ps[i].posx); BH("y", ps[i].posy); BH("z", ps[i].posz);
+		BH("ang", ps[i].ang); BH("horiz", ps[i].horiz);
+		BH("weapon", ps[i].curr_weapon);
+		BH("health", sprite[ps[i].i].extra);
+		BH("ammo", ps[i].ammo_amount[ps[i].curr_weapon]);
 	}
-	BH(randomseed);
+	BH("\nseed", randomseed);
 #undef BH
+#undef BLINE
 	return h;
+}
+
+static uint32_t __attribute__((noinline)) bench_state_hash(void)
+{
+	return bench_state(NULL);
 }
 
 /* +state=N (bench_statetic): the state the hash covers, as text */
 static void bench_state_dump(void)
 {
 	FILE *f = fopen("STATE.TXT", "w");
-	int32_t i, k;
 
 	if (!f)
 		return;
-	for (i = 0; i < MAXSPRITES; i++)
-	{
-		const spritetype *s = &sprite[i];
-		const struct weaponhit *t = &hittype[i];
-		if (s->statnum >= MAXSTATUS)
-			continue;
-		fprintf(f, "s%d pic %d xyz %ld %ld %ld ang %d sect %d stat %d extra %d cstat %d "
-			"xv %d yv %d zv %d owner %d lo %d hi %d shade %d pal %d rep %d %d",
-			(int)i, s->picnum, (long)s->x, (long)s->y, (long)s->z, s->ang,
-			s->sectnum, s->statnum, s->extra, s->cstat, s->xvel, s->yvel,
-			s->zvel, s->owner, s->lotag, s->hitag, s->shade, s->pal,
-			s->xrepeat, s->yrepeat);
-		fprintf(f, " t");
-		for (k = 0; k < 6; k++)
-			fprintf(f, " %ld", (long)t->temp_data[k]);
-		fprintf(f, " sleep %d hx %d fz %ld cz %ld hpic %d howner %d\n",
-			t->timetosleep, t->extra, (long)t->floorz, (long)t->ceilingz,
-			t->picnum, t->owner);
-	}
-	for (i = 0; i < numsectors; i++)
-		fprintf(f, "sec%d fz %ld cz %ld sh %d %d lo %d pic %d %d stat %d %d\n",
-			(int)i, (long)sector[i].floorz, (long)sector[i].ceilingz,
-			sector[i].floorshade, sector[i].ceilingshade, sector[i].lotag,
-			sector[i].floorpicnum, sector[i].ceilingpicnum,
-			sector[i].floorstat, sector[i].ceilingstat);
-	for (i = 0; i < numwalls; i++)
-		fprintf(f, "w%d %ld %ld pic %d cstat %d sh %d pal %d\n", (int)i,
-			(long)wall[i].x, (long)wall[i].y, wall[i].picnum, wall[i].cstat,
-			wall[i].shade, wall[i].pal);
-	for (i = 0; i < animatecnt; i++)
-		fprintf(f, "anim%d %ld\n", (int)i, (long)animategoal[i]);
-	for (i = connecthead; i >= 0; i = connectpoint2[i])
-		fprintf(f, "p%d %ld %ld %ld ang %d horiz %d weapon %d health %d ammo %d\n",
-			(int)i, (long)ps[i].posx, (long)ps[i].posy, (long)ps[i].posz,
-			ps[i].ang, ps[i].horiz, ps[i].curr_weapon, sprite[ps[i].i].extra,
-			ps[i].ammo_amount[ps[i].curr_weapon]);
-	fprintf(f, "seed %ld\n", (long)randomseed);
+	bench_state(f);
+	fputc('\n', f);
 	fclose(f);
 }
 #endif
@@ -9328,10 +9313,9 @@ int32_t playback(void)
                 if (stdl_bench_check)
                 {
                     /* the hash is not the game's: kept out of its time */
-                    static int32_t tic;
                     uint32_t h0 = stdl_bench_now();
-                    stdl_bench_tic(bench_state_hash());
-                    if (tic++ == bench_statetic)
+                    int32_t n = stdl_bench_tic(bench_state_hash());
+                    if (n >= 0 && n == bench_statetic)
                         bench_state_dump();
                     bt += stdl_bench_now() - h0;
                 }
@@ -9390,13 +9374,14 @@ int32_t playback(void)
                         memset(frameplace + ylookup[y] + windowx1, port_poison,
                                windowx2 - windowx1 + 1);
                 }
-                bt = stdl_bench_now();
+                bt = bt2 = stdl_bench_now();
                 /* +nodraw: the game logic alone, timed and hashed */
                 if (!stdl_bench_nodraw)
+                {
                     displayrooms(screenpeek,j);
-                bt2 = stdl_bench_now();
-                if (!stdl_bench_nodraw)
+                    bt2 = stdl_bench_now();
                     displayrest(j);
+                }
                 stdl_bench_acc[BENCH_ROOMS] += bt2 - bt;
                 stdl_bench_acc[BENCH_REST] += stdl_bench_now() - bt2;
             }

@@ -43,34 +43,33 @@ stcmd make -f Makefile.atari TOOLCHAIN=elf LTO=$LTO PGO=gen -j8 \
 # 2. The training runs, in parallel: their times don't matter, so the
 # accelerator's need no idle host
 mkdir -p tmp/runs
-n=0
 runs=()
 for a in "$@"; do
+  n=${#runs[@]}
   PROG=$ROOT/dist/DUKE3DG.TOS "$ROOT/tools/hatari_bench.sh" pgo$n "$a" 3600 \
     > "tmp/runs/pgo$n.out" 2>&1 &
   runs+=("tmp/runs/pgo$n")
-  n=$((n + 1))
 done
 if [ "$EMUMD" = 1 ]; then
   for d in 1 2; do
+    n=${#runs[@]}
     PROG=$ROOT/dist/DUKE3DG.TOS "$ROOT/tools/emumd_bench.sh" pgo$n \
       "/dDEMO$d.DMO +bench=1" 3600 > "tmp/runs/pgo$n.out" 2>&1 &
     runs+=("tmp/emu/pgo$n")
-    n=$((n + 1))
   done
 fi
 wait
 
 # 3. The .gcda files go where the stream names them: the objects' folder,
 # at the path the tree has in the toolkit's container
-for i in $(seq 0 $((n - 1))); do
+for i in "${!runs[@]}"; do
   d=${runs[$i]}/hd/PGO.DAT
   [ -s "$d" ] || { echo "no profile from run $i ($d)" >&2; exit 1; }
   grep "^timedemo" "${runs[$i]}/hd/BENCH.LOG" || true
   cp "$d" "$V/pgo$i.dat"
   stcmd m68k-atari-mintelf-gcov-tool merge-stream "$V/pgo$i.dat"
 done
-python3 -I tools/gcdasum.py $n $(find "$V" -name '*.gcda')
+python3 -I tools/gcdasum.py ${#runs[@]} $(find "$V" -name '*.gcda')
 
 # 4. Rebuild with them: the objects and program go, the profiles stay
 find "$V" -name '*.o' -delete

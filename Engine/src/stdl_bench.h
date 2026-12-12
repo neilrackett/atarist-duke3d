@@ -45,8 +45,9 @@ struct SDL_Renderer;
 void stdl_bench_frame(struct SDL_Renderer *renderer, const uint8_t *pixels,
                       int w, int h, int pitch);
 
-/* The timedemo's tic, with the game state's hash (game.c's). */
-void stdl_bench_tic(uint32_t hash);
+/* The timedemo's tic, with the game state's hash (game.c's): its line
+   in BENCHTIC.TXT, from 0, or -1 where it has none. */
+int32_t stdl_bench_tic(uint32_t hash);
 /* The timedemo's first frame: the clocks start here, after the load. */
 void stdl_bench_start(void);
 /* 1 from the timedemo's first frame: the timer is then the demo's. */

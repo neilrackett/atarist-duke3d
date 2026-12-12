@@ -47,10 +47,10 @@ The shareware `DEMO3.DMO`'s first 120 frames, one tic a frame, in Hatari
 
 | | full detail | low detail | with the Duke3D Accelerator |
 | --- | --- | --- | --- |
-| TT, 32 MHz, TT-RAM | 207.2 (4.8) | 165.0 (6.1) | 44.0 (22.7) |
-| TT, `DUKE3DP.TOS` | 195.0 (5.1) | 159.3 (6.3) | 42.9 (23.3) |
-| Falcon, 16 MHz, no fast RAM | | 417.7 (2.4) | 103.5 (9.7) |
-| Falcon, `DUKE3DP.TOS` | | 411.7 (2.4) | 106.6 (9.4) |
+| TT, 32 MHz, TT-RAM | 206.8 (4.8) | 164.9 (6.1) | 43.8 (22.8) |
+| TT, `DUKE3DP.TOS` | 195.3 (5.1) | 159.2 (6.3) | 42.5 (23.5) |
+| Falcon, 16 MHz, no fast RAM | | 417.4 (2.4) | 103.4 (9.7) |
+| Falcon, `DUKE3DP.TOS` | | 411.4 (2.4) | 105.6 (9.5) |
 | STE, 8 MHz | | 5,935 (0.17) | 2,139 (0.47) |
 
 The accelerator's times are from EmuMD, whose RP2040 takes no time: on
@@ -59,22 +59,23 @@ its time is hidden unless it is the longer.
 
 On a Falcon with the accelerator, `DUKE3DP.TOS` is 1 to 2% faster over
 DEMO2 and DEMO3 whole (110.8 and 84.7 ms a frame, against 112.2 and
-86.2) and 8% in play ("In play", below), but 3% slower in these 120
+86.2) and 8% in play ("In play", below), but 2% slower in these 120
 frames, where the Atari draws more small pictures over the view. A
 Falcon runs its code from ST-RAM at 16 MHz, where the loops PGO unrolls
 cost more in cache misses than on a TT: gcc 13's merging of those
-pictures (below) takes 9.8 ms a frame there, gcc 4.6's 7.9. The merge
+pictures (below) takes 9.4 ms a frame there, gcc 4.6's 7.8. The merge
 goes two planes to a long, and copies a group to the doubled line as
-four longs, where gcc 13 had made a call to `memcpy` of each group.
+four longs from registers, where gcc 13 had made a call to `memcpy` of
+each group.
 
 On a TT or a Falcon, the accelerator sends the view as the screen's own
 8 planes, and the Atari copies them to the screen with no conversion
 ([sidecart/README.md](../sidecart/README.md)). A TT's frame is then:
-- the game's logic, 10.7 ms a tic (10.2 in `DUKE3DP.TOS`);
+- the game's logic, 10.7 ms a tic (10.1 in `DUKE3DP.TOS`);
 - the frame's records and `animatesprites`, 7.0 ms;
 - the copy of the planes, 8.9 ms;
 - marking the small pictures it draws over the view and laying them
-  over the planes, 4.8 ms;
+  over the planes, 4.7 ms;
 - the status bar and the rest of `displayrest`, 5.2 ms;
 - and the rest of its work.
 
@@ -169,9 +170,11 @@ tic:
   rest go on to the original switch.
 - **Effectors:** lights (SE12), SE13s, conveyors switched off (SE24, 34)
   and drop floors (SE31, 32) with nothing to do this tic go on before
-  the loop's set-up. The second walk over every effector, for sine-wave
-  floors (SE29), is skipped where the first met none and none came in
-  (`insertspritestat` counts them): DEMO2 has 222 effectors.
+  the loop's set-up (after it, the Falcon's logic is 4% slower). The
+  second walk over every effector, for sine-wave floors (SE29), is
+  skipped where the first met none and put no sprite into any list, so
+  none came in (`insertspritestat` counts them): DEMO2 has 222
+  effectors.
 - **Interpolation** is skipped at a tic's own time (smoothratio 65536),
   where it changes nothing: as the timedemo draws, and play whenever a
   frame comes a tic or more after the last. About 1 ms a frame.

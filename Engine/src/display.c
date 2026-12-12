@@ -1406,6 +1406,10 @@ void _nextpage(void)
 
 	_handle_events();
 
+#ifdef PORT_STDL
+	/* +nodraw: nothing drawn, nothing to show */
+	if (!stdl_bench_nodraw)
+#endif
 	present_framebuffer();
 
 #ifdef PORT_STDL

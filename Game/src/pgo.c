@@ -27,13 +27,11 @@ extern const struct gcov_info *const __start_gcov_info[];
 extern const struct gcov_info *const __stop_gcov_info[];
 
 static FILE *pgo_file;
-static unsigned long pgo_bytes;
 
 static void pgo_write(const void *data, unsigned n, void *arg)
 {
 	(void)arg;
 	fwrite(data, 1, n, pgo_file);
-	pgo_bytes += n;
 }
 
 static void pgo_filename(const char *name, void *arg)

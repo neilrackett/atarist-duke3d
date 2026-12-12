@@ -1426,6 +1426,7 @@ static void merge(void)
 	{
 		uint32_t m = pl_marked[y];
 		const uint8_t *row = frameplace + ylookup[y];
+		uint8_t *prow = page + y * (long)scr->stride;
 
 		pl_marked[y] = 0;
 		for (g = 0; m; )
@@ -1444,29 +1445,32 @@ static void merge(void)
 			for (k = g; k < e; k++)
 			{
 				const uint8_t *c = row + k * 16;
-				const uint16_t *cv = conv + (k - g) * 8;
-				uint16_t *d = (uint16_t *)(page + y * (long)scr->stride +
-				                           k * 16);
+				const uint32_t *cl = (const uint32_t *)(conv + (k - g) * 8);
+				uint32_t *dl = (uint32_t *)(prow + k * 16);
+				uint32_t m2, v0, v1, v2, v3;
 				uint16_t mask = 0;
-				uint32_t m2, *dl = (uint32_t *)d;
-				const uint32_t *cl = (const uint32_t *)cv;
 				for (p = 0; p < 16; p++)
 					mask = (uint16_t)((mask << 1) | (c[p] != 255));
 				if (!mask)
 					continue;
-				/* two planes a long; and the copy to the second line
-				   spelt out, as gcc 13 makes a loop of it a call to
-				   memcpy, a group at a time */
+				/* two planes a long, spelt out: gcc 13 makes the copy
+				   to the second line a call to memcpy when it is a loop */
 				m2 = mask * 0x10001UL;
-				for (p = 0; p < 4; p++)
-					dl[p] = (dl[p] & ~m2) | (cl[p] & m2);
+				v0 = (dl[0] & ~m2) | (cl[0] & m2);
+				v1 = (dl[1] & ~m2) | (cl[1] & m2);
+				v2 = (dl[2] & ~m2) | (cl[2] & m2);
+				v3 = (dl[3] & ~m2) | (cl[3] & m2);
+				dl[0] = v0;
+				dl[1] = v1;
+				dl[2] = v2;
+				dl[3] = v3;
 				if (two)
 				{
-					uint32_t *d2 = (uint32_t *)((uint8_t *)d + two);
-					d2[0] = dl[0];
-					d2[1] = dl[1];
-					d2[2] = dl[2];
-					d2[3] = dl[3];
+					uint32_t *d2 = (uint32_t *)((uint8_t *)dl + two);
+					d2[0] = v0;
+					d2[1] = v1;
+					d2[2] = v2;
+					d2[3] = v3;
 				}
 			}
 			g = e;

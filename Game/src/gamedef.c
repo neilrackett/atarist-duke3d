@@ -2071,7 +2071,14 @@ void move()
    }
 }
 
+#ifdef PORT_STDL
+/* parseifelse, inline in parse below (the CON commands run most). Always:
+   seeing parseifelse as a call, gcc 4.6 put the if in parse_all's 67
+   instead (2.5 KB more) and had parse's call it. */
+static inline __attribute__((always_inline)) void parse_if(int32_t condition)
+#else
 void parseifelse(int32_t condition)
+#endif
 {
     if( condition )
     {
@@ -2089,19 +2096,30 @@ void parseifelse(int32_t condition)
     }
 }
 
+#ifdef PORT_STDL
+void parseifelse(int32_t condition)
+{
+    parse_if(condition);
+}
+#endif
+
 // int32_t *it = 0x00589a04;
 
 #ifdef LOGIC_PROF
 #include <stdio.h>
 #include <stdlib.h>
 #include "stdl_bench.h"
-static uint32_t cp_n[256]; static int cp_reg;
+static uint32_t cp_n[256];
 static void cp_dump(void)
 {
 	FILE *f = fopen("CONPROF.TXT", "w"); int k;
 	if (!f) return;
 	for (k = 0; k < 256; k++) if (cp_n[k]) fprintf(f, "%d %lu\n", k, (unsigned long)cp_n[k]);
 	fclose(f);
+}
+__attribute__((constructor)) static void cp_init(void)
+{
+	stdl_bench_on_finish(cp_dump);
 }
 #endif
 #ifdef PORT_STDL
@@ -2113,10 +2131,6 @@ uint8_t  parse(void)
     int32_t j, l, s;
 
     if(killit_flag) return 1;
-#if defined(LOGIC_PROF) && !defined(PORT_STDL)
-    if (!cp_reg) { cp_reg = 1; stdl_bench_on_finish(cp_dump); }
-    cp_n[*insptr & 255]++;
-#endif
 
 //    if(*it == 1668249134L) gameexit("\nERR");
 
@@ -3190,25 +3204,6 @@ uint8_t  parse(void)
 }
 
 #ifdef PORT_STDL
-/* parseifelse, for parse below to inline */
-static inline void parse_if(int32_t condition)
-{
-    if( condition )
-    {
-        insptr+=2;
-        parse();
-    }
-    else
-    {
-        insptr = decodescriptptr(*(insptr+1));
-        if(*insptr == 10)
-        {
-            insptr+=2;
-            parse();
-        }
-    }
-}
-
 /* The CON commands the actors run most, as the original switch has them,
    ahead of that switch (parse_all) for the rest: a call to this saves two
    registers where parse_all's saves ten, and its ifs don't call out. */
@@ -3216,7 +3211,6 @@ uint8_t  parse(void)
 {
     if(killit_flag) return 1;
 #ifdef LOGIC_PROF
-    if (!cp_reg) { cp_reg = 1; stdl_bench_on_finish(cp_dump); }
     cp_n[*insptr & 255]++;
 #endif
 

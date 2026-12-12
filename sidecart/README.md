@@ -142,8 +142,8 @@ screen goes from 22 ms a frame to 1.4, and the view's copy is 8.9 ms.
 The whole of `DEMO1.DMO` goes from 116.5 ms a frame to 45.6, and of
 `DEMO2.DMO` from 85.7 to 48.9. What is left is mostly the game's logic.
 With its idle work skipped since, as planes, the TT's 120 frames take
-44.0 ms (42.9 with `DUKE3DP.TOS`, the build from gcc 13, LTO and PGO),
-the Falcon's 103.5, and the whole of `DEMO1.DMO` and `DEMO2.DMO` 42.0
+43.8 ms (42.5 with `DUKE3DP.TOS`, the build from gcc 13, LTO and PGO),
+the Falcon's 103.4, and the whole of `DEMO1.DMO` and `DEMO2.DMO` 42.0
 and 45.8 (41.2 and 43.8); the logic is 10.7 to 15.4 ms a tic in
 `DUKE3DP.TOS`. In play the game then runs one tic a frame, so where a
 frame takes longer than 1/30 s it slows down rather than dropping
