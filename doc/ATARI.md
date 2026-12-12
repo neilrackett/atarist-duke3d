@@ -43,17 +43,17 @@ machine can be timed as it plays (`/v1 /l1` starts E1L1).
 ## How fast
 
 The shareware `DEMO3.DMO`'s first 120 frames (30 on an STE and a Mega
-STE, from `DUKE3DST.TOS`), one tic a frame, in Hatari 2.6 (cycle-exact,
-EmuTOS 1.4), in ms a frame and frames a second:
+STE without the accelerator, from `DUKE3DST.TOS`), one tic a frame, in
+Hatari 2.6 (cycle-exact, EmuTOS 1.4), in ms a frame and frames a second:
 
 | | full detail | low detail | with the Duke3D Accelerator |
 | --- | --- | --- | --- |
-| TT, 32 MHz, TT-RAM | 206.8 (4.8) | 164.9 (6.1) | 43.8 (22.8) |
-| TT, `DUKE3DP.TOS` | 195.3 (5.1) | 159.2 (6.3) | 42.5 (23.5) |
-| Falcon, 16 MHz, no fast RAM | | 417.4 (2.4) | 103.4 (9.7) |
-| Falcon, `DUKE3DP.TOS` | | 411.4 (2.4) | 105.6 (9.5) |
-| STE, 8 MHz | | 5,935 (0.17) | 2,139 (0.47) |
-| Mega STE, 16 MHz with its cache | | 3,314 (0.30) | 1,182 (0.85) |
+| TT, 32 MHz, TT-RAM | 206.8 (4.8) | 164.9 (6.1) | 38.7 (25.8) |
+| TT, `DUKE3DP.TOS` | 195.3 (5.1) | 159.2 (6.3) | 38.3 (26.1) |
+| Falcon, 16 MHz, no fast RAM | | 417.4 (2.4) | 92.7 (10.8) |
+| Falcon, `DUKE3DP.TOS` | | 411.4 (2.4) | 96.3 (10.4) |
+| STE, 8 MHz | | 5,907 (0.17) | 303.0 (3.3) |
+| Mega STE, 16 MHz with its cache | | 3,248 (0.31) | 180.8 (5.5) |
 
 The accelerator's times are from EmuMD, whose RP2040 takes no time: on
 real hardware the RP2040 draws a frame while the Atari runs the next, so
@@ -61,7 +61,7 @@ its time is hidden unless it is the longer.
 
 On a Falcon with the accelerator, `DUKE3DP.TOS` is 1 to 2% faster over
 DEMO2 and DEMO3 whole (110.8 and 84.7 ms a frame, against 112.2 and
-86.2) and 8% in play ("In play", below), but 2% slower in these 120
+86.2) and 8% in play ("In play", below), but 4% slower in these 120
 frames, where the Atari draws more small pictures over the view. A
 Falcon runs its code from ST-RAM at 16 MHz, where the loops PGO unrolls
 cost more in cache misses than on a TT: gcc 13's merging of those
@@ -73,25 +73,60 @@ each group.
 On a TT or a Falcon, the accelerator sends the view as the screen's own
 8 planes, and the Atari copies them to the screen with no conversion
 ([sidecart/README.md](../sidecart/README.md)). A TT's frame is then:
-- the game's logic, 10.7 ms a tic (10.1 in `DUKE3DP.TOS`);
-- the frame's records and `animatesprites`, 7.0 ms;
-- the copy of the planes, 8.9 ms;
+- the game's logic, 10.7 ms a tic (10.2 in `DUKE3DP.TOS`);
+- the frame's records and `animatesprites`, 6.4 ms;
+- the copy of the planes, 8.3 ms;
 - marking the small pictures it draws over the view and laying them
-  over the planes, 4.7 ms;
-- the status bar and the rest of `displayrest`, 5.2 ms;
+  over the planes, 4.2 ms;
+- the status bar and the rest of `displayrest`, 4.4 ms;
 - and the rest of its work.
 
 Sending the view as pixels for the Atari to convert, as before
-(`+scchunky`), took 78.3 ms a frame. An ST's 16 colours have no room
-for the planes' 256, so an ST still converts.
+(`+scchunky`), took 78.3 ms a frame.
+
+On an ST's 16 colours, the accelerator sends an ST's own 4 planes, as
+atarist-rott's accelerator does:
+- The Atari chooses the 16 colours from those on the screen: those the
+  RP2040's frames drew, and those of the status bar. It sends the RP2040
+  each of the palette's 256 colours as a dither of two of them
+  (PALETTE), and gives STDL the same 16 for the rest of the screen.
+- The RP2040 draws the view at 160 by 100, the weapon and the large
+  pictures over it, and dithers it into planes, each pixel two of the
+  screen's across.
+- The Atari copies the planes to the screen as they are, each row to two
+  lines, into a box of the screen STDL leaves to it
+  (`STDL_SDL2_SetOwnBox`). The small pictures it draws over them, the
+  text mostly, are laid over again from the last frame's where they are
+  the same.
+- STDL converts only what changed outside the view, and when nothing
+  outside it was drawn on, copies none of it.
+
+So an ST converts nothing of the view either. A Mega STE's frame is then:
+- the game's logic, 84.7 ms a tic;
+- the frame's records and `animatesprites`, 32.6 ms;
+- the copy of the planes, 12.1 ms, 10 of it the copy itself at the
+  bus's speed;
+- the small pictures over the view, 3.0 ms;
+- the status bar and the rest of `displayrest`, 18.4 ms;
+- STDL's conversion of the rest of the screen, 3.0 ms;
+- and the rest of its work: sending the frame, the presents, and TOS.
+
+Sent as pixels for the Atari to convert, as an ST did before
+(`+scchunky`, in low detail), these 120 frames take 2,369 ms on an STE
+and 1,287 on a Mega STE, whose frame was 624 ms taking the view in and
+176 converting the screen; as planes, 303.0 and 180.8.
+
+Duke also sets the palette again every frame an explosion is in sight,
+which on an ST cost a new 16 colours and STDL's pass over the palette,
+18 ms on a Mega STE: a palette the same as the last is now skipped.
 
 The whole demos on a TT with the accelerator:
 
 | | as pixels (`+scchunky`), before "The game logic" | as planes | as planes, `DUKE3DP.TOS` |
 | --- | --- | --- | --- |
-| `DEMO1.DMO`, 2,164 frames, 1,411 of them tilted | 116.5 (8.6) | 42.0 (23.8) | 41.2 (24.3) |
-| `DEMO2.DMO`, 1,952 frames | 85.7 (11.7) | 45.8 (21.8) | 43.8 (22.8) |
-| `DEMO3.DMO`, 1,582 frames | | 36.8 (27.2) | 34.9 (28.7) |
+| `DEMO1.DMO`, 2,164 frames, 1,411 of them tilted | 116.5 (8.6) | 39.5 (25.3) | 38.8 (25.8) |
+| `DEMO2.DMO`, 1,952 frames | 85.7 (11.7) | 42.3 (23.6) | 40.8 (24.5) |
+| `DEMO3.DMO`, 1,582 frames | | 33.1 (30.2) | 31.7 (31.5) |
 
 DEMO1's player dies two thirds of the way through, and a dead player's
 view is tilted: the RP2040 turns that onto its view too.
@@ -120,7 +155,7 @@ times as long on a real TT as in EmuMD. So with the accelerator a real
 TT would play at about 10 to 20 frames a second, as the demos run, with
 the game at a third to two thirds of its speed.
 
-Keeping time instead would cost frames: the logic is 10.7 to 15.4 ms a
+Keeping time instead would cost frames: the logic is 10.7 to 15.5 ms a
 tic in Hatari (`DUKE3DP.TOS`), 15 to 35 ms on a real TT, so a busy
 scene might not keep up with 30 tics a second at all.
 
@@ -129,16 +164,17 @@ scene might not keep up with 30 tics a second at all.
 - **With the Duke3D Accelerator**, the Atari's part of a frame besides
   the logic is 40 to 70% less than it was, and the logic is now a
   quarter to a third of a frame.
-- **An ST runs the game, but can't play it.** It needs 4 MB: with 2 MB
-  TOS says there is not enough memory. With 4 MB, 192 KB is left for the
-  art cache, so it loads tiles from the disk as it goes. In Hatari's
-  STE, standing in E1L1 in low detail, a tic's logic is 124 ms, nearly
-  four times the 1/30 s it has. The game runs about 86 tics between
-  pictures, a picture every 15 s, at a fifth of its speed. With the
-  accelerator, a picture every 4.2 s, 28 tics apart, still at a fifth
-  of its speed. A plain 8 MHz ST runs it too. Its screen has 16 colours,
-  chosen by STDL from those on the screen, and STDL's ST path is meant
-  for testing, not for play.
+- **An ST plays the game with the accelerator, slowly.** It needs 4 MB:
+  with 2 MB TOS says there is not enough memory. With 4 MB, 192 KB is
+  left for the art cache, so it loads tiles from the disk as it goes.
+  In Hatari, standing in E1L1, a tic's logic is 89 to 109 ms on an STE
+  and 54 to 68 on a Mega STE, about three and two times the 1/30 s it
+  has. Without the accelerator, an STE in low detail draws a picture
+  every 13 to 24 s, about 110 tics apart, the game at a quarter of its
+  speed. With it, the game runs one tic a frame, as on a TT: an STE
+  draws 5.3 frames a second and a Mega STE 8.5, the game at a sixth and
+  at 28% of its speed. A plain 8 MHz ST runs it as an STE does. Its
+  screen has 16 colours ("Known limits").
 
 No real Falcon has been timed: Hatari's Falcon is its TT at half the
 clock.
@@ -232,10 +268,10 @@ What was done for the TT's own speed, each measured in the timedemo:
 
 With the accelerator, the Atari no longer draws or converts the view.
 What is left of its frame:
-- **Logic:** 10.7 to 15.4 ms a tic in Hatari with `DUKE3DP.TOS` (11.5
-  to 16.9 with gcc 4.6), across the actors, effectors, clipping and
+- **Logic:** 10.7 to 15.5 ms a tic in Hatari with `DUKE3DP.TOS` (11.2
+  to 16.7 with gcc 4.6), across the actors, effectors, clipping and
   the CON interpreter, a quarter to a third of a frame.
-- **The copy:** 64,000 bytes of planes a frame into ST-RAM, 8.9 ms,
+- **The copy:** 64,000 bytes of planes a frame into ST-RAM, 8.3 ms,
   already in `movem.l` runs.
 - **The text:** the small pictures the Atari draws sharp, 2 to 5 ms a
   frame. `+scsmall=0` sends them to the RP2040 too, at half size, for
@@ -251,8 +287,18 @@ logic" takes 16 to 28% off it without changing the game (10 to 20% with
 gcc 4.6). What is left
 is spread thin over collision, the effectors and the actors' CON code,
 much of it waiting on memory, so more would mean changing how the game
-plays, which the demos and the checks rule out. On an ST, the logic
-alone is several times too slow, whatever draws the view.
+plays, which the demos and the checks rule out.
+
+On an ST with the accelerator, the view costs the Atari what it costs a
+TT: a copy at the bus's speed (12 ms a frame on a Mega STE, 17 on an
+STE) and no conversion. What is left is the game: its logic, 85 and 143
+ms a tic on a Mega STE and an STE in DEMO3's first 120 frames, two and a
+half to four times the 1/30 s a tic has, and its own work around the
+view, the frame's records with `animatesprites` (33 and 56 ms) and the
+status bar (18 and 30). `Engine/src/m68000_math.S` already does the
+68000's multiplies and divides in fewer cycles than the compiler's
+calls. So an ST plays, but at a sixth (an STE) to 28% (a Mega STE) of
+the game's speed in play, and the logic is the limit.
 
 ## Known limits
 
@@ -260,11 +306,12 @@ alone is several times too slow, whatever draws the view.
   - no mirrors and no SE40 rooms over rooms;
   - the view is one frame behind the game;
   - most tiles go to the RP2040 at half size: a level wants about 2 MB of art, and its flash has about 790 KB for it;
-  - on a TT or a Falcon, the view is drawn at 160 by 100, each pixel two by two of the screen's, and so are the weapon and the other large or translucent pictures over it; the small ones, the text among them, the Atari draws at full size;
+  - the view is drawn at 160 by 100, each pixel two by two of the screen's, and so are the weapon and the other large or translucent pictures over it; the small ones, the text among them, the Atari draws at full size; on an ST, the view is dithered into the 16 colours the Atari chooses;
   - the menus, the help, the console, the automap, a camera's view and views taller than 200 rows (320x240 with a large view) go back to pixels, which the Atari converts, or to the Atari's own drawing;
   - the RP2040's RAM holds 384 walls in view, where the demos want 81 at most, and 60 pictures over the view, where they want 40. A frame past that leaves walls or pictures out, and `BENCH.LOG`'s SidecarT line says it "ran out of" something;
   - the pack holds the tiles the level's sprites can show and those play spawns (`spawned[]` in `Game/src/sc_duke.c`), but a tile the game picks that neither has is drawn as nothing ("ran out of 0008"): two unnamed ones, 13 times in DEMO2.
 - **No sound or music:** they are stubbed out.
-- **The ST build** shows the screen in 16 colours from STDL's experimental
-  68000 add-on, and its chunky frames (`+dump`) show stray magenta where
-  the TT's don't; not looked into, as an ST can't play the game.
+- **The ST build** shows the screen in 16 colours: with the accelerator,
+  the Atari's choice; without it, the choice of STDL's experimental
+  68000 add-on. Without the accelerator its chunky frames (`+dump`) show
+  stray magenta where the TT's don't; not looked into.
