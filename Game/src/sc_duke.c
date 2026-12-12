@@ -548,19 +548,34 @@ static int recn;
 static uint32_t sh_sector[MAXSECTORS];
 static uint32_t sh_wall[MAXWALLS];
 
-static uint32_t hash_words(const void *p, int longs)
+static inline uint32_t hash_words(const void *p, int longs)
 {
 	const uint32_t *l = p;
 	uint32_t h = 0x9E3779B9UL;
 
-	while (longs--)
 #ifdef M68K_020
+	while (longs--)
 		h = ((h << 5) | (h >> 27)) ^ (*l++ * 0x01000193UL);
 #else
-		/* a 68000 multiplies 32 bits in a call (about 230 cycles), eight a
-		   wall, and gcc rotates by 27 a bit at a time: h * 33 + the word
-		   sees any one word changed as well */
-		h = (h << 5) + h + *l++;
+	/* a 68000 multiplies 32 bits in a call (about 230 cycles), eight a
+	   wall, and gcc rotates by 5 as a ror by 27 from a register: a rol by
+	   5 and the word added, four at a time, sees any one word changed as
+	   well, and small changes to two words each at its own bits */
+#define HASH_STEP() \
+	do { \
+		__asm__("rol.l #5,%0" : "+d"(h)); \
+		h += *l++; \
+	} while (0)
+	for (; longs >= 4; longs -= 4)
+	{
+		HASH_STEP();
+		HASH_STEP();
+		HASH_STEP();
+		HASH_STEP();
+	}
+	while (longs--)
+		HASH_STEP();
+#undef HASH_STEP
 #endif
 	return h;
 }
