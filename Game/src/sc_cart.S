@@ -44,6 +44,14 @@
 | void sc_draw_tile(...), sc_merge4(...), void sc_replay4(...): an ST's
 |     small drawing over the view (below)
 |
+| long sc_walls_changed(const void *walls, const unsigned long *sh, long n,
+|                       unsigned long *h)
+|     the first of n walls (32 bytes each) whose hash is not its sh's: its
+|     number from walls, and its hash in *h; n if none. The hash is
+|     sc_duke.c's hash_words on a 68000 (from 0x9E3779B9, each long
+|     rotated left 5, then added); here each wall in one movem.l, and no
+|     call a wall
+|
 | unsigned long sc_cacr_swap(unsigned long keep, unsigned long set)
 |     CACR = (CACR & keep) | set, and the old CACR
 | void sc_cacr_put(unsigned long value)
@@ -493,6 +501,46 @@ SYM(sc_replay4):
 	MERGE4	%d2
 	dbf	%d3,1b
 9:	movem.l	(%sp)+,%d2-%d5/%a2
+	rts
+
+	.even
+	.globl	SYM(sc_walls_changed)
+SYM(sc_walls_changed):
+	movem.l	%d2-%d7/%a2-%a3,-(%sp)
+	move.l	36(%sp),%a0		| walls
+	move.l	40(%sp),%a1		| sh
+	move.l	44(%sp),%d7		| n
+	ble.s	2f
+	subq.l	#1,%d7
+1:	movem.l	(%a0)+,%d1-%d6/%a2-%a3
+	move.l	#0xC6EF3733,%d0		| 0x9E3779B9 rotated left 5
+	add.l	%d1,%d0
+	rol.l	#5,%d0
+	add.l	%d2,%d0
+	rol.l	#5,%d0
+	add.l	%d3,%d0
+	rol.l	#5,%d0
+	add.l	%d4,%d0
+	rol.l	#5,%d0
+	add.l	%d5,%d0
+	rol.l	#5,%d0
+	add.l	%d6,%d0
+	rol.l	#5,%d0
+	add.l	%a2,%d0
+	rol.l	#5,%d0
+	add.l	%a3,%d0
+	cmp.l	(%a1)+,%d0
+	dbne	%d7,1b
+	bne.s	3f
+2:	move.l	44(%sp),%d0		| none: n
+	bra.s	9f
+3:	move.l	48(%sp),%a0
+	move.l	%d0,(%a0)		| its hash
+	move.l	%a1,%d0
+	sub.l	40(%sp),%d0
+	lsr.l	#2,%d0
+	subq.l	#1,%d0			| its number
+9:	movem.l	(%sp)+,%d2-%d7/%a2-%a3
 	rts
 
 	.even

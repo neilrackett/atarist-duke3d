@@ -74,6 +74,9 @@ uint16_t *sc_merge4(const void *src, void *dst, uint32_t groups,
                     const uint32_t *spread, uint16_t *keep,
                     const void *base);
 void sc_replay4(const uint16_t *keep, long n, void *base);
+/* an ST's: the first of n walls whose hash is not its sh's (n if none) */
+long sc_walls_changed(const void *walls, const uint32_t *sh, long n,
+                      uint32_t *h);
 /* display.c: planes presents that copied none of the rest */
 extern unsigned long sc_copies_left;
 unsigned long sc_cacr_swap(unsigned long keep, unsigned long set);
@@ -564,7 +567,8 @@ static inline uint32_t hash_words(const void *p, int longs)
 	/* a 68000 multiplies 32 bits in a call (about 230 cycles), eight a
 	   wall, and gcc rotates by 5 as a ror by 27 from a register: a rol by
 	   5 and the word added, four at a time, sees any one word changed as
-	   well, and small changes to two words each at its own bits */
+	   well, and small changes to two words each at its own bits.
+	   sc_walls_changed (sc_cart.S) hashes walls the same way */
 #define HASH_STEP() \
 	do { \
 		__asm__("rol.l #5,%0" : "+d"(h)); \
@@ -925,6 +929,28 @@ static void send_wall(int w)
 	}
 }
 
+/* walls k to e - 1, those that changed */
+static void send_walls(int k, int e)
+{
+#ifdef M68K_020
+	for (; k < e; k++)
+		send_wall(k);
+#else
+	/* a 68000 calls once for the run, not once a wall */
+	uint32_t h;
+
+	while ((k += sc_walls_changed(&wall[k], &sh_wall[k], e - k, &h)) < e)
+	{
+		if (recn + 2 + MD_WALL_WORDS <= DIFF_WORDS)
+		{
+			put_rec(MD_REC_WALL, &wall[k], MD_WALL_WORDS, 1, k);
+			sh_wall[k] = h;
+		}
+		k++;
+	}
+#endif
+}
+
 /* words kept back from the sprites, for a planes frame's rotatesprites */
 static int mk_keep;
 #define RT_KEEP		(60 * (1 + MD_RT_WORDS))
@@ -969,8 +995,7 @@ static void make_frame(int32_t x, int32_t y, int32_t z, short ang,
 	{
 		s = gset[i];
 		send_sector(s);
-		for (k = sector[s].wallptr, e = k + sector[s].wallnum; k < e; k++)
-			send_wall(k);
+		send_walls(sector[s].wallptr, sector[s].wallptr + sector[s].wallnum);
 	}
 	for (i = 0; i < SWEEP_SECTORS && numsectors; i++)
 	{
@@ -978,10 +1003,13 @@ static void make_frame(int32_t x, int32_t y, int32_t z, short ang,
 		if (++sweep_sector >= numsectors)
 			sweep_sector = 0;
 	}
-	for (i = 0; i < SWEEP_WALLS && numwalls; i++)
+	for (i = SWEEP_WALLS; i > 0 && numwalls; i -= k)
 	{
-		send_wall(sweep_wall);
-		if (++sweep_wall >= numwalls)
+		k = numwalls - sweep_wall;
+		if (k > i)
+			k = i;
+		send_walls(sweep_wall, sweep_wall + k);
+		if ((sweep_wall += k) >= numwalls)
 			sweep_wall = 0;
 	}
 
