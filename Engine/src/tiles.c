@@ -24,7 +24,9 @@ int32_t artversion;
 
 uint8_t  *pic = NULL;
 
-uint8_t  gotpic[(MAXTILES+7)>>3];
+/* even: cleared a long at a time, and the SidecarT or's it so (a
+   68000's longs want no more, and a.out aligns no further) */
+uint8_t  gotpic[(MAXTILES+7)>>3] __attribute__((aligned(2)));
 
 void setviewtotile(short tilenume, int32_t tileWidth, int32_t tileHeight)
 {

@@ -54,6 +54,8 @@ typedef char sc_sector_is_40[sizeof(sectortype) == MD_SECTOR_WORDS * 2 ? 1 : -1]
 typedef char sc_wall_is_32[sizeof(walltype) == MD_WALL_WORDS * 2 ? 1 : -1];
 typedef char sc_sprite_is_44[sizeof(spritetype) == MD_SPRITE_WORDS * 2 ? 1 : -1];
 typedef char sc_gotpic_fits[sizeof(gotpic) <= MD_GOTPIC_BYTES ? 1 : -1];
+typedef char sc_gotpic_longs[sizeof(gotpic) % 4 == 0 &&
+                             MD_GOTPIC_OFFSET % 4 == 0 ? 1 : -1];
 
 /* sc_cart.S */
 int sc_write(long cmd, const void *buf, long bytes, long d3, long d4, long d5);
@@ -864,7 +866,7 @@ static short gset[MAXSECTORS];
 static uint8_t gmark[(MAXSECTORS + 7) >> 3];
 static int gn;
 
-static void gadd(int s)
+static inline void gadd(int s)
 {
 	if (s < 0 || s >= numsectors || (gmark[s >> 3] & (1 << (s & 7))))
 		return;
@@ -879,9 +881,12 @@ static void gather_sectors(short sect)
 	memset(gmark, 0, (numsectors + 7) >> 3);
 	gn = 0;
 	gadd(sect);
-	for (i = 0; i < numsectors; i++)
-		if (sc_seen[i >> 3] & (1 << (i & 7)))
-			gadd(i);
+	/* a byte at a time: few of the sectors were drawn */
+	for (i = 0; i < (numsectors + 7) >> 3; i++)
+		if (sc_seen[i])
+			for (n = 0; n < 8; n++)
+				if (sc_seen[i] & (1 << n))
+					gadd((i << 3) + n);
 	n = gn;
 	for (i = 0; i < n; i++)
 	{
@@ -1170,8 +1175,20 @@ static long collect_frame(void)
 	}
 	memcpy(sc_seen, (const void *)(MD_ROM4_BASE + MD_SEEN_OFFSET),
 	       sizeof(sc_seen));
-	for (y = 0; y < (int32_t)sizeof(gotpic); y++)
-		gotpic[y] |= ROM4B(MD_GOTPIC_OFFSET + y);
+	{
+		/* the tiles drawn, a long at a time: the cartridge's bytes are in
+		   the 68000's order, and few are set, so most longs are only read
+		   (a byte at a time, read and or'd, was 5.6 ms on a Mega STE) */
+		const volatile uint32_t *r =
+			(const volatile uint32_t *)(MD_ROM4_BASE + MD_GOTPIC_OFFSET);
+		uint32_t *g = (uint32_t *)gotpic;
+		for (y = 0; y < (int32_t)(sizeof(gotpic) / 4); y++)
+		{
+			const uint32_t v = r[y];
+			if (v)
+				g[y] |= v;
+		}
+	}
 	fr_ok = 1;
 	bus_end();
 	return 0;

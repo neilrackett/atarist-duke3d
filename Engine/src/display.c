@@ -77,6 +77,9 @@ static SDL_Window* window = NULL;
 static SDL_Renderer* renderer = NULL;
 static SDL_Texture* texture = NULL;
 static SDL_Surface* surface = NULL;
+/* VBE_setPalette's last palette, while the surface has it */
+static uint32_t pal_last[256];
+static int pal_known;
 static SDL_Surface* surface_rgba = NULL;
 
 static int32_t mouse_relative_x = 0;
@@ -213,6 +216,7 @@ static void go_to_new_vid_mode(int w, int h)
 
 	surface = SDL_CreateRGBSurface(0, w, h, 8, 0, 0, 0, 0);
 	SDL_CHECK_NOT_NULL(surface, "create palettized surface");
+	pal_known = 0;
 
 	/* The surface's palette is the screen's: VBE_setPalette's
 	   SDL_SetPaletteColors on it is staged to the next present. */
@@ -277,6 +281,7 @@ static void go_to_new_vid_mode(int w, int h)
 	
 	surface = SDL_CreateRGBSurface(0, w, h, 8, 0, 0, 0, 0);
 	SDL_CHECK_NOT_NULL(surface, "create palettized surface");
+	pal_known = 0;
 
 	const Uint32 rmask = 0x00ff0000;
 	const Uint32 gmask = 0x0000ff00;
@@ -1379,6 +1384,13 @@ void VBE_setPalette(uint8_t  *palettebuffer)
 	//CODE EXPLORATION
 	//Used only to write the last palette to file.
 	memcpy(lastPalette, palettebuffer, 768);
+	/* the same palette again, as Duke sets it every frame an explosion is
+	   in sight: nothing changes, where on an ST a change is a new 16 and
+	   STDL's pass over the palette, 18 ms a time on a Mega STE */
+	if (pal_known && !memcmp(pal_last, palettebuffer, sizeof(pal_last)))
+		return;
+	memcpy(pal_last, palettebuffer, sizeof(pal_last));
+	pal_known = 1;
 #if defined(SIDECART) && !defined(M68K_020)
 	/* an ST's 16, which sc_duke.c chooses while the cartridge's planes
 	   are on the screen */
