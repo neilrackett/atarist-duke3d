@@ -270,11 +270,23 @@ int loadpics(char  *filename, char * gamedir)
     
     /* try dpmi_DETERMINEMAXREALALLOC! */
     
+    {
+#ifdef PORT_STDL
+    /* The display (STDL's screens, the game's surface) is made after
+       this, from what the cache leaves: on a 4MB ST the cache would take
+       it all. */
+    void *reserve = malloc(512L * 1024L);
+#endif
     cachesize = max(artsize,1048576);
     while ((pic = (uint8_t  *)malloc(cachesize)) == NULL)
     {
         cachesize -= 65536L;
         if (cachesize < 65536) return(-1);
+    }
+#ifdef PORT_STDL
+    free(reserve);
+    printf("Art cache %ld bytes\n", (long)cachesize);
+#endif
     }
     initcache(pic,cachesize);
     

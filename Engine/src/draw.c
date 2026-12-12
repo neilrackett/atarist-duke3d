@@ -38,9 +38,29 @@ void sethlinesizes(int32_t i1, int32_t _bits, const uint8_t * textureAddress)
     textureSetup = textureAddress;
 } 
 
+#if defined(__m68k__) && !defined(DRAW_C)
+/* The hottest loops in 68000 assembler (draw_030.S): the same pixels as
+   the C below, which -DDRAW_C builds instead, for comparison. */
+#define DRAW_ASM 1
+void d030_vline4(int32_t rows, uint8_t *dest, int32_t bpl, int32_t shift);
+void d030_mvline4(int32_t rows, uint8_t *dest, int32_t bpl, int32_t shift);
+int32_t d030_vline1(int32_t vince, const uint8_t *pal, int32_t count, int32_t vplce,
+                    const uint8_t *tex, uint8_t *dest, int32_t bpl, int32_t shift);
+int32_t d030_mvline1(int32_t vince, const uint8_t *pal, int32_t count, int32_t vplce,
+                     const uint8_t *tex, uint8_t *dest, int32_t bpl, int32_t shift);
+void d030_hline(int32_t count, const uint8_t *pal, uint32_t i4, uint32_t i5, uint8_t *dest,
+                const uint8_t *tex, int32_t shifter, int32_t bits, int32_t step5, int32_t step4);
+#endif
+
 //FCS:   Draw ceiling/floors
 //Draw a line from destination in the framebuffer to framebuffer-numPixels
 void hlineasm4(int32_t numPixels, int32_t shade, uint32_t i4, uint32_t i5, uint8_t *dest){
+#ifdef DRAW_ASM
+    if (numPixels >= 0)
+        d030_hline(numPixels + 1, globalpalwritten + (shade & 0xffffff00), i4, i5, dest + 1,
+                   textureSetup, (256 - machxbits_al) & 0x1f, bitsSetup, asm1, asm2);
+    return;
+#endif
 
     int32_t shifter = ((256-machxbits_al) & 0x1f);
     uint32_t source;
@@ -222,6 +242,10 @@ int32_t vlineasm1(int32_t vince, const uint8_t* palookupoffse, int32_t numPixels
 {
     uint32_t temp;
 
+#ifdef DRAW_ASM
+    return d030_vline1(vince, palookupoffse, numPixels + 1, vplce, texture, dest, bytesperline, mach3_al);
+#endif
+
     if (!RENDER_DRAW_WALL_BORDERS)
 		return vplce;
 
@@ -373,6 +397,10 @@ int32_t mvlineasm1(int32_t vince, const uint8_t* palookupoffse, int32_t i3, int3
 {
     uint32_t temp;
 
+#ifdef DRAW_ASM
+    return d030_mvline1(vince, palookupoffse, i3 + 1, vplce, texture, dest, bytesperline, machmv);
+#endif
+
     for(;i3>=0;i3--)
     {
 		temp = ((uint32_t)vplce) >> machmv;
@@ -409,6 +437,11 @@ void vlineasm4(int32_t columnIndex, uint8_t* framebuffer)
     uint32_t index = 0;
     uint32_t length = ylookup[columnIndex];
 
+#ifdef DRAW_ASM
+	d030_vline4(columnIndex > 0 ? columnIndex : 1, framebuffer, bytesperline, mach3_al);
+	return;
+#endif
+
 	do {
 		for (i = 0; i < 4; i++)
 		{
@@ -440,6 +473,10 @@ void mvlineasm4(int32_t columnIndex, uint8_t* framebuffer)
 	uint32_t index = 0;
 	uint32_t length = ylookup[columnIndex];
 
+#ifdef DRAW_ASM
+	d030_mvline4(columnIndex > 0 ? columnIndex : 1, framebuffer, bytesperline, machmv);
+	return;
+#endif
     do {
 
 #if RENDER_LIMIT_PIXELS

@@ -57,9 +57,32 @@ static inline int64_t mul32_64(int32_t i1,int32_t i2)
 {
 	return (int64_t)i1*i2;
 }
+#if !defined(BUILD_C_DIV) && defined(__m68k__) && (defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__))
+/* The 68020 and later divide 64 bits by 32 in one instruction, where gcc
+   calls libgcc's 64/64 __divdi3 (some 1,600 cycles on a TT). divs.l sets
+   V and changes nothing when the quotient overflows 32 bits; the C then
+   gives what the C always gave, the quotient's low 32 bits. Ken's x86
+   pragmas faulted there instead, so the game seldom asks. */
+static inline int32_t m68k_div64(int64_t n, int32_t d)
+{
+	int32_t lo = (int32_t)n, hi = (int32_t)(n >> 32);
+	uint8_t ov;
+	__asm__ ("divs.l %3,%1:%0\n\tsvs %2"
+	         : "+d" (lo), "+d" (hi), "=d" (ov)
+	         : "d" (d)
+	         : "cc");
+	if (__builtin_expect(ov, 0))
+		return (int32_t)(n / d);
+	return lo;
+}
+#define BUILD_DIV64(n, d) m68k_div64((n), (d))
+#else
+#define BUILD_DIV64(n, d) ((int32_t)((int64_t)(n) / (int64_t)(d)))
+#endif
+
 static inline int scale (int32_t input1, int32_t input2, int32_t input3)
 {
-	return (int)(mul32_64(input1,input2) /(int64_t)input3);
+	return (int)BUILD_DIV64(mul32_64(input1,input2), input3);
 }
 static inline int scaleup(int32_t input1, int32_t input2, int32_t input3)
 {
@@ -76,7 +99,7 @@ static inline int scaleup(int32_t input1, int32_t input2, int32_t input3)
 	//
 	// This is my attempt at fixing the problem, by making patchstatusbar() use round-up division here to always clear
 	// the boundary pixels in case the division has a remainder.
-	return (int)((mul32_64(input1, input2) + input3 - 1) / (int64_t)input3);
+	return (int)BUILD_DIV64(mul32_64(input1, input2) + input3 - 1, input3);
 }
 static inline int mulscale (int32_t input1, int32_t input2, int32_t input3)
 {
@@ -92,7 +115,7 @@ static inline int tmulscale(int32_t i1, int32_t i2, int32_t i3, int32_t i4, int3
 }
 static inline int32_t divscale(int32_t i1, int32_t i2, int32_t i3)
 {
-	return (int32_t)(((int64_t)i1<<i3)/i2);
+	return BUILD_DIV64((int64_t)i1<<i3, i2);
 }
 
 #define DEFFUNCS \

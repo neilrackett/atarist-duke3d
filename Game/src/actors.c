@@ -936,6 +936,13 @@ void movefta(void)
                     {
                         px = ps[p].oposx+64-(TRAND&127);
                         py = ps[p].oposy+64-(TRAND&127);
+#ifdef PORT_STDL
+                        /* Only whether (px,py) is in a sector counts here,
+                           which is the same from any sector updatesector
+                           starts at; the player's is near, where the
+                           actor's often has it search every sector. */
+                        psect = ps[p].cursectnum;
+#endif
                         updatesector(px,py,&psect);
                         if(psect == -1)
                         {
@@ -944,12 +951,15 @@ void movefta(void)
                         }
                         sx = s->x+64-(TRAND&127);
                         sy = s->y+64-(TRAND&127);
+#ifndef PORT_STDL
+                        /* (px,py) again, so never -1 where the first was not */
                         updatesector(px,py,&ssect);
                         if(ssect == -1)
                         {
                             i = nexti;
                             continue;
                         }
+#endif
                         j = cansee(sx,sy,s->z-(TRAND%(52<<8)),s->sectnum,px,py,ps[p].oposz-(TRAND%(32<<8)),ps[p].cursectnum);
                     }
                     else

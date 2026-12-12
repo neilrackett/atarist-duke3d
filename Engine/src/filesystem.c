@@ -59,7 +59,11 @@ typedef struct grpSet_s{
 static grpSet_t grpSet;
 
 
+#ifdef PORT_STDL
+uint8_t         crcBuffer[ 1 << 15]     ;
+#else
 uint8_t         crcBuffer[ 1 << 20]     ;
+#endif
 int32_t initgroupfile(const char  *filename)
 {
 	uint8_t         buf[16]                 ;
@@ -149,9 +153,27 @@ int32_t initgroupfile(const char  *filename)
 	//groupfil_memory[numgroupfiles] = malloc(i);
     
     //Load the full GRP in RAM.
+#ifdef PORT_STDL
+	/* Reading all of the GRP for its CRC takes an Atari's disk seconds
+	   (a floppy's minutes): the known GRPs are known by their size. */
+	archive->crc32 = 0;
+	switch (j)
+	{
+	case 11035779: archive->crc32 = 0x983AD923; break; /* shareware 1.3D */
+	case 26524524: archive->crc32 = 0xBBC9CE44; break; /* registered 1.3D */
+	case 44348015: archive->crc32 = 0xF514A6AC; break; /* Plutonium 1.4 */
+	case 44356548: archive->crc32 = 0xFD3DCFF1; break; /* Atomic 1.5 */
+	default:
+		while((j=read(archive->fileDescriptor, crcBuffer, sizeof(crcBuffer)))){
+			archive->crc32 = crc32_update(crcBuffer,j,archive->crc32);
+		}
+		break;
+	}
+#else
 	while((j=read(archive->fileDescriptor, crcBuffer, sizeof(crcBuffer)))){
 		archive->crc32 = crc32_update(crcBuffer,j,archive->crc32);
 	}
+#endif
     
     // The game layer seems to absolutely need to access an array int[4] groupefil_crc32
     // so we need to store the crc32 in there too.
@@ -479,11 +501,29 @@ static short *lzwbuf2, *lzwbuf3;
 
 
 
+/* The LZW stream is little-endian, as DOS wrote it: read and written a
+   byte at a time, which also keeps a 68000 off odd addresses. */
+static inline uint32_t lzw_le32(const uint8_t *p)
+{
+	return (uint32_t)p[0] | ((uint32_t)p[1]<<8) | ((uint32_t)p[2]<<16) | ((uint32_t)p[3]<<24);
+}
+static inline short lzw_le16(const uint8_t *p)
+{
+	return (short)(p[0] | (p[1]<<8));
+}
+static inline void lzw_or_le32(uint8_t *p, uint32_t v)
+{
+	p[0] |= (uint8_t)v; p[1] |= (uint8_t)(v>>8); p[2] |= (uint8_t)(v>>16); p[3] |= (uint8_t)(v>>24);
+}
+static inline void lzw_put_le16(uint8_t *p, short v)
+{
+	p[0] = (uint8_t)v; p[1] = (uint8_t)((uint16_t)v>>8);
+}
+
 int32_t compress(uint8_t  *lzwinbuf, int32_t uncompleng, uint8_t  *lzwoutbuf)
 {
-	int32_t i, addr, newaddr, addrcnt, zx, *longptr;
+	int32_t i, addr, newaddr, addrcnt, zx;
 	int32_t bytecnt1, bitcnt, numbits, oneupnumbits;
-	short *shortptr;
     
 	for(i=255;i>=0;i--) { lzwbuf1[i] = (uint8_t ) i; lzwbuf3[i] = (short) ((i+1)&255); }
 	clearbuf((void *) (lzwbuf2),256>>1,0xffffffff);
@@ -513,8 +553,7 @@ int32_t compress(uint8_t  *lzwinbuf, int32_t uncompleng, uint8_t  *lzwoutbuf)
 		lzwbuf2[addrcnt] = -1;
 		lzwbuf3[addrcnt] = -1;
         
-		longptr = (int32_t *)&lzwoutbuf[bitcnt>>3];
-		longptr[0] |= (addr<<(bitcnt&7));
+		lzw_or_le32(&lzwoutbuf[bitcnt>>3], addr<<(bitcnt&7));
 		bitcnt += numbits;
 		if ((addr&((oneupnumbits>>1)-1)) > ((addrcnt-1)&((oneupnumbits>>1)-1)))
 			bitcnt--;
@@ -523,46 +562,49 @@ int32_t compress(uint8_t  *lzwinbuf, int32_t uncompleng, uint8_t  *lzwoutbuf)
 		if (addrcnt > oneupnumbits) { numbits++; oneupnumbits <<= 1; }
 	} while ((bytecnt1 < uncompleng) && (bitcnt < (uncompleng<<3)));
     
-	longptr = (int32_t *)&lzwoutbuf[bitcnt>>3];
-	longptr[0] |= (addr<<(bitcnt&7));
+	lzw_or_le32(&lzwoutbuf[bitcnt>>3], addr<<(bitcnt&7));
 	bitcnt += numbits;
 	if ((addr&((oneupnumbits>>1)-1)) > ((addrcnt-1)&((oneupnumbits>>1)-1)))
 		bitcnt--;
     
-	shortptr = (short *)lzwoutbuf;
-	shortptr[0] = (short)uncompleng;
+	lzw_put_le16(&lzwoutbuf[0], (short)uncompleng);
 	if (((bitcnt+7)>>3) < uncompleng)
 	{
-		shortptr[1] = (short)addrcnt;
+		lzw_put_le16(&lzwoutbuf[2], (short)addrcnt);
 		return((bitcnt+7)>>3);
 	}
-	shortptr[1] = (short)0;
+	lzw_put_le16(&lzwoutbuf[2], 0);
 	for(i=0;i<uncompleng;i++) lzwoutbuf[i+4] = lzwinbuf[i];
 	return(uncompleng+4);
 }
 
+/* Set while reading the shareware 1.3D demos (DEMO1-3.DMO), whose LZW is
+   the older kind: codes 9 bits wide from the start, widened when the
+   table reaches the next power of two, and never a bit saved. */
+int32_t lzw_classic;
+
 int32_t uncompress(uint8_t  *lzwinbuf, int32_t compleng, uint8_t  *lzwoutbuf)
 {
 	int32_t strtot, currstr, numbits, oneupnumbits;
-	int32_t i, dat, leng, bitcnt, outbytecnt, *longptr;
-	short *shortptr;
+	int32_t i, dat, leng, bitcnt, outbytecnt;
     
-	shortptr = (short *)lzwinbuf;
-	strtot = (int32_t )shortptr[1];
+	strtot = (int32_t )lzw_le16(&lzwinbuf[2]);
 	if (strtot == 0)
 	{
 		copybuf((void *)((lzwinbuf)+4),(void *)((lzwoutbuf)),((compleng-4)+3)>>2);
-		return((int32_t )shortptr[0]); /* uncompleng */
+		return((int32_t )lzw_le16(&lzwinbuf[0])); /* uncompleng */
 	}
 	for(i=255;i>=0;i--) { lzwbuf2[i] = (short) i; lzwbuf3[i] = (short) i; }
 	currstr = 256; bitcnt = (4<<3); outbytecnt = 0;
 	numbits = 8; oneupnumbits = (1<<8);
+	if (lzw_classic) { numbits = 9; oneupnumbits = (1<<9); }
 	do
 	{
-		longptr = (int32_t *)&lzwinbuf[bitcnt>>3];
-		dat = ((longptr[0]>>(bitcnt&7)) & (oneupnumbits-1));
+		dat = ((lzw_le32(&lzwinbuf[bitcnt>>3])>>(bitcnt&7)) & (oneupnumbits-1));
 		bitcnt += numbits;
-		if ((dat&((oneupnumbits>>1)-1)) > ((currstr-1)&((oneupnumbits>>1)-1)))
+		if (lzw_classic)
+			;
+		else if ((dat&((oneupnumbits>>1)-1)) > ((currstr-1)&((oneupnumbits>>1)-1)))
         { dat &= ((oneupnumbits>>1)-1); bitcnt--; }
         
 		lzwbuf3[currstr] = (short) dat;
@@ -575,9 +617,9 @@ int32_t uncompress(uint8_t  *lzwinbuf, int32_t compleng, uint8_t  *lzwoutbuf)
         
 		lzwbuf2[currstr-1] = (short) dat; lzwbuf2[currstr] = (short) dat;
 		currstr++;
-		if (currstr > oneupnumbits) { numbits++; oneupnumbits <<= 1; }
+		if (currstr > oneupnumbits - lzw_classic) { numbits++; oneupnumbits <<= 1; }
 	} while (currstr < strtot);
-	return((int32_t )shortptr[0]); /* uncompleng */
+	return((int32_t )lzw_le16(&lzwinbuf[0])); /* uncompleng */
 }
 
 
@@ -598,7 +640,7 @@ void kdfread(void *buffer, size_t dasizeof, size_t count, int32_t fil)
 	if (dasizeof > LZWSIZE) { count *= dasizeof; dasizeof = 1; }
 	ptr = (uint8_t  *)buffer;
     
-	kread(fil,&leng,2); kread(fil,lzwbuf5,(int32_t )leng);
+	kread(fil,&leng,2); leng = BUILDSWAP_INTEL16(leng); kread(fil,lzwbuf5,(int32_t )leng);
 	k = 0;
 	kgoal = uncompress(lzwbuf5,leng,lzwbuf4);
     
@@ -609,7 +651,7 @@ void kdfread(void *buffer, size_t dasizeof, size_t count, int32_t fil)
 	{
 		if (k >= kgoal)
 		{
-			kread(fil,&leng,2); kread(fil,lzwbuf5,(int32_t )leng);
+			kread(fil,&leng,2); leng = BUILDSWAP_INTEL16(leng); kread(fil,lzwbuf5,(int32_t )leng);
 			k = 0; kgoal = uncompress(lzwbuf5,(int32_t )leng,lzwbuf4);
 		}
 		for(j=0;j<dasizeof;j++) ptr[j+dasizeof] = (uint8_t ) ((ptr[j]+lzwbuf4[j+k])&255);
@@ -643,7 +685,7 @@ void dfread(void *buffer, size_t dasizeof, size_t count, FILE *fil)
     
 	ptr = (uint8_t  *)buffer;
     
-	fread(&leng,2,1,fil);
+	fread(&leng,2,1,fil); leng = BUILDSWAP_INTEL16(leng);
     fread(lzwbuf5,(int32_t )leng,1,fil);
     
 	k = 0;
@@ -656,7 +698,7 @@ void dfread(void *buffer, size_t dasizeof, size_t count, FILE *fil)
 	{
 		if (k >= kgoal)
 		{
-			fread(&leng,2,1,fil); fread(lzwbuf5,(int32_t )leng,1,fil);
+			fread(&leng,2,1,fil); leng = BUILDSWAP_INTEL16(leng); fread(lzwbuf5,(int32_t )leng,1,fil);
 			k = 0; kgoal = uncompress(lzwbuf5,(int32_t )leng,lzwbuf4);
 		}
 		for(j=0;j<dasizeof;j++) ptr[j+dasizeof] = (uint8_t ) ((ptr[j]+lzwbuf4[j+k])&255);
@@ -688,7 +730,7 @@ void dfwrite(void *buffer, size_t dasizeof, size_t count, FILE *fil)
 	if (k > LZWSIZE-dasizeof)
 	{
 		leng = (short)compress(lzwbuf4,k,lzwbuf5); k = 0;
-		fwrite(&leng,2,1,fil); fwrite(lzwbuf5,(int32_t )leng,1,fil);
+		{ short le = BUILDSWAP_INTEL16(leng); fwrite(&le,2,1,fil); } fwrite(lzwbuf5,(int32_t )leng,1,fil);
 	}
     
 	for(i=1;i<count;i++)
@@ -698,14 +740,14 @@ void dfwrite(void *buffer, size_t dasizeof, size_t count, FILE *fil)
 		if (k > LZWSIZE-dasizeof)
 		{
 			leng = (short)compress(lzwbuf4,k,lzwbuf5); k = 0;
-			fwrite(&leng,2,1,fil); fwrite(lzwbuf5,(int32_t )leng,1,fil);
+			{ short le = BUILDSWAP_INTEL16(leng); fwrite(&le,2,1,fil); } fwrite(lzwbuf5,(int32_t )leng,1,fil);
 		}
 		ptr += dasizeof;
 	}
 	if (k > 0)
 	{
 		leng = (short)compress(lzwbuf4,k,lzwbuf5);
-		fwrite(&leng,2,1,fil); fwrite(lzwbuf5,(int32_t )leng,1,fil);
+		{ short le = BUILDSWAP_INTEL16(leng); fwrite(&le,2,1,fil); } fwrite(lzwbuf5,(int32_t )leng,1,fil);
 	}
 	lzwbuflock[0] = lzwbuflock[1] = lzwbuflock[2] = lzwbuflock[3] = lzwbuflock[4] = 1;
 }

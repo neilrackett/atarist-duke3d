@@ -226,6 +226,7 @@ int32_t dist(spritetype *s1,spritetype *s2)
     return(FindDistance3D(vx,vy,vz>>4));
 }
 
+#undef findplayer
 short findplayer(spritetype *s,int32_t *d)
 {
     short j, closest_player;

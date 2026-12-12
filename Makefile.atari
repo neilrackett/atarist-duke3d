@@ -1,11 +1,14 @@
-# Atari TT build through STDL's SDL2 add-on (extern/stdl).
+# Atari builds through STDL's SDL2 add-on (extern/stdl).
 #
-#   STCMD_NO_TTY=1 stcmd make -f Makefile.atari
+#   STCMD_NO_TTY=1 stcmd make -f Makefile.atari              TT / Falcon
+#   STCMD_NO_TTY=1 stcmd make -f Makefile.atari MACHINE=st   any ST-family
 #
-# Compiled for the 68030 (a TT's CPU) so the engine's 32x32->64 fixed-point
-# multiplies are a muls.l rather than a libgcc call, with soft float, and
-# linked -m68000 against the toolchain's 68000 libraries, as STDL's SDL2
-# add-on wants. The result is dist/DUKE3D.TOS; put DUKE3D.GRP beside it.
+# The TT/Falcon build is compiled for the 68030, so the engine's 32x32->64
+# fixed-point multiplies and divides are a muls.l and a divs.l rather than
+# libgcc calls, with soft float, and linked -m68000 against the toolchain's
+# 68000 libraries, as STDL's SDL2 add-on wants: dist/DUKE3D.TOS. The ST
+# build (dist/DUKE3DST.TOS) is all 68000 code on the add-on's experimental
+# 68000 library. Put DUKE3D.GRP beside either.
 
 STDL     = extern/stdl
 CROSS    = m68k-atari-mint-
@@ -18,7 +21,28 @@ CFLAGS   = -O2 -fomit-frame-pointer -std=gnu99 $(CPU) -msoft-float \
            -I$(STDL)/addons/sdl2/include -I$(STDL)/include -IEngine/src \
            $(EXTRA_CFLAGS)
 OBJDIR   = build-atari
+
+# VARIANT builds the engine's C for comparison (stcmd splits arguments at
+# spaces, so one word picks them): base, the C divide and the C loops;
+# cdraw, the C loops only.
+ifeq ($(VARIANT),base)
+EXTRA_CFLAGS += -DBUILD_C_DIV -DDRAW_C
+endif
+ifeq ($(VARIANT),cdraw)
+EXTRA_CFLAGS += -DDRAW_C
+endif
 TARGET   = dist/DUKE3D.TOS
+
+# MACHINE=st: the whole program for the 68000, on STDL's experimental
+# 68000 add-on (an ST's screen in 16 colours; a TT's or a Falcon's in
+# 256 as above): every machine of the family.
+SDL2LIB  = $(STDL)/libstdl-sdl2.a
+ifeq ($(MACHINE),st)
+CPU      = -m68000
+SDL2LIB  = $(STDL)/libstdl-sdl2-st.a
+OBJDIR   = build-st
+TARGET   = dist/DUKE3DST.TOS
+endif
 
 ENGINE_SRCS = \
 	Engine/src/cache.c \
@@ -27,7 +51,9 @@ ENGINE_SRCS = \
 	Engine/src/engine.c \
 	Engine/src/filesystem.c \
 	Engine/src/fixedPoint_math.c \
+	Engine/src/halfview.c \
 	Engine/src/mmulti.c \
+	Engine/src/stdl_bench.c \
 	Engine/src/tiles.c
 
 GAME_SRCS = \
@@ -59,10 +85,14 @@ GAME_SRCS = \
 	Game/src/audiolib/pitch.c \
 	Game/src/midi/sdl_midi.c
 
-SRCS = $(ENGINE_SRCS) $(GAME_SRCS)
-OBJS = $(SRCS:%.c=$(OBJDIR)/%.o)
+# The engine's hottest loops in assembler (draw.c builds its C instead
+# with EXTRA_CFLAGS=-DDRAW_C, for comparison).
+ASM_SRCS = Engine/src/draw_030.S
 
-STDL_LIBS = $(STDL)/libstdl-sdl2.a $(STDL)/libstdl.a
+SRCS = $(ENGINE_SRCS) $(GAME_SRCS)
+OBJS = $(SRCS:%.c=$(OBJDIR)/%.o) $(ASM_SRCS:%.S=$(OBJDIR)/%.o)
+
+STDL_LIBS = $(SDL2LIB) $(STDL)/libstdl.a
 STDL_SRCS = $(wildcard $(STDL)/src/*.c $(STDL)/include/stdl/*.h \
                        $(STDL)/lib/xpad/src/*.c \
                        $(STDL)/addons/sdl2/src/*.c $(STDL)/addons/sdl2/src/*.h \
@@ -71,7 +101,7 @@ STDL_SRCS = $(wildcard $(STDL)/src/*.c $(STDL)/include/stdl/*.h \
 all: $(TARGET)
 
 $(STDL_LIBS): $(STDL_SRCS)
-	$(MAKE) -C $(STDL) libstdl-sdl2.a libstdl.a
+	$(MAKE) -C $(STDL) $(notdir $(STDL_LIBS))
 
 # gcc 4.6.4 stops with an internal error in fixup_reorder_chain on rts.c at
 # any optimisation level; it runs once, at start-up.
@@ -80,6 +110,10 @@ $(OBJDIR)/Game/src/rts.o: CFLAGS += -O0
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
 	$(CC) $(CFLAGS) -c -o $@ $<
+
+$(OBJDIR)/%.o: %.S
+	@mkdir -p $(dir $@)
+	$(CC) $(CPU) -c -o $@ $<
 
 # build-atari/DUKE3D.SYM keeps the symbols (for Hatari's profiler and for
 # reading a crash's address); the program itself is stripped.

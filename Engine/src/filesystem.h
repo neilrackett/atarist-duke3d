@@ -29,6 +29,7 @@ int32_t  kread32(int32_t handle, int32_t *buffer);
 int32_t  klseek(int32_t handle, int32_t offset, int whence);
 int32_t  kfilelength(int32_t handle);
 void     kclose(int32_t handle);
+extern int32_t lzw_classic;
 void     kdfread(void *buffer, size_t dasizeof, size_t count, int32_t fil);
 void     dfread(void *buffer, size_t dasizeof, size_t count, FILE *fil);
 void     dfwrite(void *buffer, size_t dasizeof, size_t count, FILE *fil);

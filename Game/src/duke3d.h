@@ -646,5 +646,22 @@ extern int32_t myaimmode, myaimstat, omyaimstat;
 
 extern uint8_t  nHostForceDisableAutoaim;
 
+#ifdef PORT_STDL
+#include "fixedPoint_math.h"
+/* findplayer's single-player case inline: the actors ask it some 150
+   times a tic. The same sum as sector.c's. */
+static inline short findplayer_inline(spritetype *s, int32_t *d)
+{
+    if (ud.multimode < 2)
+    {
+        const struct player_struct *p = &ps[myconnectindex];
+        *d = klabs(p->oposx-s->x) + klabs(p->oposy-s->y) + ((klabs(p->oposz-s->z+(28<<8)))>>4);
+        return myconnectindex;
+    }
+    return findplayer(s, d);
+}
+#define findplayer(s, d) findplayer_inline((s), (d))
+#endif
+
 #endif  // include-once header.
 

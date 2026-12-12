@@ -30,6 +30,36 @@ void clearbuf(void *d, int32_t c, int32_t a)
     }
 }
 
+#if PLATFORM_BIGENDIAN
+/* c bytes of a's 32 bits over and over, in memory order: as the int a
+   repeated, which is what the engine fills its arrays of shorts with
+   (v + (v << 16)). The x86 original took a's bytes low first, which is
+   its memory order; taking them so here made every short v byte-swapped
+   (the screen's height in wallmost's columns off the screen). */
+void clearbufbyte(void *D, int32_t c, int32_t a)
+{
+	uint8_t *p = (uint8_t *)D;
+	uint32_t v = (uint32_t)a;
+
+	while (c > 0 && ((uintptr_t)p & 3) != 0)
+	{
+		*p++ = (uint8_t)(v >> 24);
+		v = (v << 8) | (v >> 24);
+		c--;
+	}
+	{
+		uint32_t *q = (uint32_t *)p;
+		for (; c >= 4; c -= 4)
+			*q++ = v;
+		p = (uint8_t *)q;
+	}
+	while (c-- > 0)
+	{
+		*p++ = (uint8_t)(v >> 24);
+		v = (v << 8) | (v >> 24);
+	}
+}
+#else
 void clearbufbyte(void *D, int32_t c, int32_t a)
 { // Cringe City
 	uint8_t  *p = (uint8_t *)D;
@@ -41,6 +71,7 @@ void clearbufbyte(void *D, int32_t c, int32_t a)
 		z=(z+1)&3;
 	}
 }
+#endif
 
 void copybuf(void *s, void *d, int32_t c)
 {

@@ -17,8 +17,15 @@
 
 #define MAXSTATUS 1024
 #define MAXPLAYERS 16
+#ifdef PORT_STDL
+/* STDL's screen is at most 320 x 240; 320 rows for the game's tile
+   views (setviewtotile at 320 x 320 for a tilted screen) */
+#define MAXXDIM 320
+#define MAXYDIM 320
+#else
 #define MAXXDIM 4000
 #define MAXYDIM 3000
+#endif
 #define MAXPALOOKUPS 256
 #define MAXPSKYTILES 256
 #define MAXSPRITESONSCREEN 1024

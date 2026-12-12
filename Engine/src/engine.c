@@ -290,8 +290,47 @@ static inline int32_t nsqrtasm(uint32_t  param)
     return param;
 }
 
+#if defined(__m68k__) && !defined(BUILD_C_DIV)
+/* A float's bits made from an int as the int-to-float conversion makes
+   them (rounded to nearest, ties to even), in integers: without an FPU
+   the conversion is a call of libgcc's soft float, and krecipasm runs
+   for every column of every wall drawn. */
+static inline int32_t int_float_bits(int32_t i)
+{
+    uint32_t sign, a, m;
+    int e;
+
+    if (i == 0)
+        return 0;
+    sign = (uint32_t)i & 0x80000000u;
+    a = sign ? -(uint32_t)i : (uint32_t)i;
+    e = 31 - __builtin_clz(a);
+    if (e <= 23)
+        m = a << (23 - e);
+    else
+    {
+        int sh = e - 23;
+        uint32_t rem = a & ((1u << sh) - 1), half = 1u << (sh - 1);
+        m = a >> sh;
+        if (rem > half || (rem == half && (m & 1)))
+        {
+            m++;
+            if (m == (1u << 24))
+            {
+                m >>= 1;
+                e++;
+            }
+        }
+    }
+    return (int32_t)(sign | ((uint32_t)(e + 127) << 23) | (m & 0x7fffff));
+}
+#endif
+
 static inline int32_t krecipasm(int32_t i)
 {
+#if defined(__m68k__) && !defined(BUILD_C_DIV)
+    i = int_float_bits(i);
+#else
     // tanguyf: fix strict aliasing rules.
     union
     {
@@ -305,6 +344,7 @@ static inline int32_t krecipasm(int32_t i)
 
     value.f = (float)i;
     i = value.i;
+#endif
     return((reciptable[(i >> 12) & 2047] >> (((i - 0x3f800000) >> 23) & 31)) ^ (i >> 31));
 }
 

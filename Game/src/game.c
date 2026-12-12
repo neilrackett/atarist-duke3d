@@ -40,6 +40,10 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #include "types.h"
 
 #include "duke3d.h"
+#ifdef PORT_STDL
+#include "stdl_bench.h"
+#include "halfview.h"
+#endif
 #include "audiolib/fx_man.h"
 #include "audiolib/music.h"
 #include "audiolib/sndcards.h"
@@ -2391,6 +2395,14 @@ void gameexit(char  *msg)
     char  t[256];
     
     strncpy(t,msg,256); t[255] = 0;
+#ifdef PORT_STDL
+    if (stdl_bench_tics)
+    {
+        printf("gameexit: %s\n", t);
+        if (stdl_bench_running())
+            stdl_bench_finish("gameexit");
+    }
+#endif
 
     if(*t != 0) ps[myconnectindex].palette = (uint8_t  *) &palette[0];
 
@@ -2427,7 +2439,11 @@ void gameexit(char  *msg)
 /*  if( *t != 0 && *(t+1) != 'V' && *(t+1) != 'Y' && playonten == 0 )
         showtwoscreens();*/
     if( *t != 0 && *(t+1) != 'V' && *(t+1) != 'Y' && true)
+#ifdef PORT_STDL
+		if(ud.showcinematics && !stdl_bench_tics)
+#else
 		if(ud.showcinematics) // FIX_00029: toggle cinematics on / off
+#endif
 			showtwoscreens();
 // CTW END - MODIFICATION
 
@@ -3212,6 +3228,9 @@ void displayrooms(short snum,int32_t smoothratio)
     struct player_struct *p;
     int32_t tposx,tposy,i;
     short tang;
+#ifdef PORT_STDL
+    int halfdetail = 0;
+#endif
 
     p = &ps[snum];
 
@@ -3273,6 +3292,12 @@ void displayrooms(short snum,int32_t smoothratio)
             
             setviewtotile(MAXTILES-1,100L,160L);
         }
+#ifdef PORT_STDL
+        /* low detail: the view half as wide, doubled out (halfview.c) */
+        else if( ud.detail==0 && !( ud.screen_tilting && p->rotscrnang ) &&
+                 (halfdetail = setviewtohalf()) != 0 )
+            ;
+#endif
         else if( ( ud.screen_tilting && p->rotscrnang ) || ud.detail==0 )
         {
                 if (ud.screen_tilting) tang = p->rotscrnang; else tang = 0;
@@ -3404,6 +3429,10 @@ void displayrooms(short snum,int32_t smoothratio)
             tiles[MAXTILES-1].lock = 1;
             screencapt = 0;
         }
+#ifdef PORT_STDL
+        else if (halfdetail)
+            setviewhalfback();
+#endif
         else if( ( ud.screen_tilting && p->rotscrnang) || ud.detail==0 )
         {
             if (ud.screen_tilting) tang = p->rotscrnang; else tang = 0;
@@ -7483,7 +7512,11 @@ void Logo(void)
 
     MUSIC_StopSong();
 
+#ifdef PORT_STDL
+	if(ud.showcinematics && numplayers < 2 && !stdl_bench_tics)
+#else
 	if(ud.showcinematics && numplayers < 2)
+#endif
 	{
 		////This plays the explosion from the nuclear sign at the beginning.
 		if(!VOLUMEONE)
@@ -7694,6 +7727,10 @@ void compilecons(void)
 }
 
 
+#ifdef PORT_STDL
+static void port_settings(void);
+#endif
+
 void Startup(void)
 {
    int i;
@@ -7705,6 +7742,9 @@ void Startup(void)
 
    CONFIG_GetSetupFilename();
    CONFIG_ReadSetup();
+#ifdef PORT_STDL
+   port_settings();
+#endif
 
    compilecons();
 
@@ -8073,15 +8113,6 @@ static int load_duke3d_groupfile(void)
 }
 
 #ifdef PORT_STDL
-/* Frame-split timing for BENCH.LOG (display.c): logic, the 3D view, the
-   rest of the frame's drawing, and the count of logic tics. */
-extern uint32_t stdl_bench_now(void);
-extern uint32_t stdl_bench_acc[4];
-#define BENCH_LOGIC 0
-#define BENCH_ROOMS 1
-#define BENCH_REST  2
-#define BENCH_TICS  3
-
 /* mintlib's stack: the engine's recursion and locals want more than the default. */
 long _stksize = 128 * 1024;
 
@@ -8113,6 +8144,100 @@ static void args_from_file(int *argc, char ***argv)
 	*argc = count;
 	*argv = args;
 }
+
+/*
+ * The port's own options, which start with '+' and are taken out before
+ * the game reads the rest: +bench=N plays the demo (/d, or DEMO1.DMO) N
+ * tics a frame as fast as it goes and ends (stdl_bench.h); +check hashes
+ * each tic's state and each frame's picture; +frames=N stops after N.
+ */
+static int port_detail = -1, port_size = -1, port_poison;
+
+static void port_options(int *argc, char **argv)
+{
+	int i, j = 1;
+
+	for (i = 1; i < *argc; i++)
+	{
+		const char *a = argv[i];
+		if (a[0] != '+')
+		{
+			argv[j++] = argv[i];
+			continue;
+		}
+		if (strncmp(a, "+bench=", 7) == 0)
+			stdl_bench_tics = atoi(a + 7);
+		else if (strcmp(a, "+bench") == 0)
+			stdl_bench_tics = 1;
+		else if (strcmp(a, "+check") == 0)
+			stdl_bench_check = 1;
+		else if (strncmp(a, "+frames=", 8) == 0)
+			stdl_bench_maxframes = atoi(a + 8);
+		else if (strcmp(a, "+hold") == 0)
+			stdl_bench_hold = 1;
+		else if (strncmp(a, "+poison=", 8) == 0)
+			port_poison = atoi(a + 8);
+		else if (strcmp(a, "+fullcopy") == 0)
+			stdl_bench_fullcopy = 1;
+		else if (strcmp(a, "+dump") == 0)
+			stdl_bench_dump = 1;
+		else if (strncmp(a, "+dump=", 6) == 0)
+			stdl_bench_dump = atoi(a + 6);
+		else if (strcmp(a, "+screencheck") == 0)
+			stdl_bench_screencheck = 1;
+		else if (strncmp(a, "+detail=", 8) == 0)
+			port_detail = atoi(a + 8);
+		else if (strncmp(a, "+size=", 6) == 0)
+			port_size = atoi(a + 6);
+	}
+	*argc = j;
+	argv[j] = NULL;
+}
+
+/* the command line's settings over the configuration's */
+static void port_settings(void)
+{
+	if (port_detail >= 0)
+		ud.detail = port_detail;
+	if (port_size >= 0)
+		ud.screen_size = port_size;
+}
+
+/* The game's state after a tic, for the timedemo's check: every sprite in
+   play, every sector's floor and ceiling, and the players. */
+static uint32_t bench_state_hash(void)
+{
+	uint32_t h = 5381;
+	int32_t i;
+
+#define BH(v) (h = (h << 5) + h + (uint32_t)(v))
+	for (i = 0; i < MAXSPRITES; i++)
+	{
+		const spritetype *s = &sprite[i];
+		if (s->statnum >= MAXSTATUS)
+			continue;
+		BH(i);
+		BH(s->x); BH(s->y); BH(s->z);
+		BH((s->ang << 16) | (uint16_t)s->picnum);
+		BH((s->sectnum << 16) | (uint16_t)s->statnum);
+		BH((s->extra << 16) | (uint16_t)s->cstat);
+		BH((s->xvel << 16) | (uint16_t)s->zvel);
+	}
+	for (i = 0; i < numsectors; i++)
+	{
+		BH(sector[i].floorz);
+		BH(sector[i].ceilingz);
+	}
+	for (i = connecthead; i >= 0; i = connectpoint2[i])
+	{
+		BH(ps[i].posx); BH(ps[i].posy); BH(ps[i].posz);
+		BH(ps[i].ang); BH(ps[i].horiz);
+		BH(ps[i].curr_weapon);
+	}
+	BH(randomseed);
+#undef BH
+	return h;
+}
 #endif
 
 int main(int argc,char  **argv)
@@ -8126,6 +8251,7 @@ int main(int argc,char  **argv)
 
 #ifdef PORT_STDL
 	args_from_file(&argc, &argv);
+	port_options(&argc, argv);
 #endif
 
 
@@ -8476,6 +8602,10 @@ int main(int argc,char  **argv)
 
     if( ud.warp_on == 0 && playback() )
     {
+#ifdef PORT_STDL
+        if (stdl_bench_tics)
+            stdl_bench_finish("demo ended");
+#endif
         FX_StopAllSounds();
         clearsoundlocks();
         nomorelogohack = 1;
@@ -8594,6 +8724,42 @@ int main(int argc,char  **argv)
 	return(0);
 }
 
+/* A demo is little-endian, as DOS wrote it: its fields are read and
+   written a byte at a time, so a big-endian machine plays the same ones. */
+static int32_t demo_read_le(int32_t fil, int size)
+{
+    uint8_t b[4] = { 0, 0, 0, 0 };
+    kread(fil, b, size);
+    if (size == 1) return b[0];
+    if (size == 2) return (int16_t)(b[0] | (b[1] << 8));
+    return (int32_t)((uint32_t)b[0] | ((uint32_t)b[1] << 8) | ((uint32_t)b[2] << 16) | ((uint32_t)b[3] << 24));
+}
+
+static void demo_write_le(FILE *f, int32_t v, int size)
+{
+    uint8_t b[4];
+    b[0] = (uint8_t)v; b[1] = (uint8_t)(v >> 8); b[2] = (uint8_t)(v >> 16); b[3] = (uint8_t)(v >> 24);
+    fwrite(b, size, 1, f);
+}
+
+/* The inputs' shorts and longs to or from the file's byte order. */
+/* The shareware 1.3D demos: an older header, and the older LZW. */
+static int demo_classic;
+
+static void demo_swap_inputs(input *in, int32_t n)
+{
+#if PLATFORM_BIGENDIAN
+    for (; n > 0; n--, in++)
+    {
+        in->fvel = BUILDSWAP_INTEL16(in->fvel);
+        in->svel = BUILDSWAP_INTEL16(in->svel);
+        in->bits = BUILDSWAP_INTEL32(in->bits);
+    }
+#else
+    (void)in; (void)n;
+#endif
+}
+
 uint8_t  opendemoread(uint8_t  which_demo) // 0 = mine
 {
     char  d[] = "demo_.dmo";
@@ -8610,6 +8776,7 @@ uint8_t  opendemoread(uint8_t  which_demo) // 0 = mine
         d[4] = '0' + which_demo;
 
     ud.reccnt = 0;
+    demo_classic = 0;
 
      if(which_demo == 1 && firstdemofile[0] != 0)
      {
@@ -8627,10 +8794,43 @@ uint8_t  opendemoread(uint8_t  which_demo) // 0 = mine
 		 }
 	 }
 
-     kread(recfilep,&ud.reccnt,sizeof(int32_t));
+     ud.reccnt = demo_read_le(recfilep,4);
      kread(recfilep,&ver,sizeof(uint8_t ));
 	
 	 printf("%s has version = %d\n", fname, ver);
+
+#ifdef PORT_STDL
+	/* The shareware 1.3D's own demos have no version byte: a 24-byte
+	   header of the count, the volume, level, skill and coop bytes, the
+	   players and the monsters off as shorts, and the three respawns as
+	   longs. They were never in step with later engines ("not
+	   compatible", BYTEVERSION_1_3), but they play the same on every
+	   build of this one, which is what a benchmark needs. */
+	if (!PLUTOPAK && ver == 0)
+	{
+		ud.volume_number = 0;
+		ud.level_number = demo_read_le(recfilep,1);
+		ud.player_skill = demo_read_le(recfilep,1);
+		ud.m_coop = demo_read_le(recfilep,1);
+		ud.m_ffire = 0;
+		ud.multimode = demo_read_le(recfilep,2);
+		ud.m_monsters_off = demo_read_le(recfilep,2);
+		ud.m_respawn_monsters = demo_read_le(recfilep,4);
+		ud.m_respawn_items = demo_read_le(recfilep,4);
+		ud.m_respawn_inventory = demo_read_le(recfilep,4);
+		ud.playerai = 0;
+		boardfilename[0] = 0;
+		for(i=0;i<ud.multimode;i++)
+			ps[i].aim_mode = 0;
+		ud.playing_demo_rev = BYTEVERSION_27;
+		demo_classic = 1;
+		ud.god = ud.cashman = ud.eog = ud.showallmap = 0;
+		ud.clipping = ud.scrollmode = ud.overhead_on = 0;
+		ud.pause_on = 0;
+		newgame(ud.volume_number,ud.level_number,ud.player_skill);
+		return(1);
+	}
+#endif
 
 	// FIX_00015: Backward compliance with older demos (down to demos v27, 28, 116, 117 and 118)
 	if (PLUTOPAK)
@@ -8657,7 +8857,7 @@ uint8_t  opendemoread(uint8_t  which_demo) // 0 = mine
 	// FIX_00062: Better support and identification for GRP and CON files for 1.3/1.3d/1.4/1.5
 	if(ver==BYTEVERSION)
 	{
-		kread(recfilep, (int32_t *)groupefil_crc32_from_demo, sizeof(groupefil_crc32_from_demo));
+		for(i=0; i<MAXGROUPFILES; i++) groupefil_crc32_from_demo[i] = demo_read_le(recfilep,4);
 	
 		for(i=0; i<MAXGROUPFILES; i++)
 			if(groupefil_crc32_from_demo[i]!=groupefil_crc32[i])
@@ -8679,17 +8879,17 @@ uint8_t  opendemoread(uint8_t  which_demo) // 0 = mine
 
 	 ud.playing_demo_rev = ver;
 
-	 kread(recfilep,(uint8_t  *)&ud.volume_number,sizeof(uint8_t ));
-     kread(recfilep,(uint8_t  *)&ud.level_number,sizeof(uint8_t ));
-     kread(recfilep,(uint8_t  *)&ud.player_skill,sizeof(uint8_t ));
-     kread(recfilep,(uint8_t  *)&ud.m_coop,sizeof(uint8_t ));
-     kread(recfilep,(uint8_t  *)&ud.m_ffire,sizeof(uint8_t ));
-     kread(recfilep,(short *)&ud.multimode,sizeof(short));
-     kread(recfilep,(short *)&ud.m_monsters_off,sizeof(short));
-     kread(recfilep,(int32 *)&ud.m_respawn_monsters,sizeof(int32));
-     kread(recfilep,(int32 *)&ud.m_respawn_items,sizeof(int32));
-     kread(recfilep,(int32 *)&ud.m_respawn_inventory,sizeof(int32));
-     kread(recfilep,(int32 *)&ud.playerai,sizeof(int32));
+	 ud.volume_number = demo_read_le(recfilep,1);
+     ud.level_number = demo_read_le(recfilep,1);
+     ud.player_skill = demo_read_le(recfilep,1);
+     ud.m_coop = demo_read_le(recfilep,1);
+     ud.m_ffire = demo_read_le(recfilep,1);
+     ud.multimode = demo_read_le(recfilep,2);
+     ud.m_monsters_off = demo_read_le(recfilep,2);
+     ud.m_respawn_monsters = demo_read_le(recfilep,4);
+     ud.m_respawn_items = demo_read_le(recfilep,4);
+     ud.m_respawn_inventory = demo_read_le(recfilep,4);
+     ud.playerai = demo_read_le(recfilep,4);
      kread(recfilep,(uint8_t  *)&ud.user_name[0][0],sizeof(ud.user_name));
 	 // FIX_00034: Demos do not turn your run mode off anymore:
      kread(recfilep,(int32 *)&dummy /*ud.auto_run*/,sizeof(int32)); // not needed and would affect autorun status in duke3d.cfg when quitting duke from a demo
@@ -8702,11 +8902,11 @@ uint8_t  opendemoread(uint8_t  which_demo) // 0 = mine
 
      for(i=0;i<ud.multimode;i++)
 	 {
-        kread(recfilep,(int32 *)&ps[i].aim_mode,sizeof(uint8_t ));
+        ps[i].aim_mode = demo_read_le(recfilep,1);
 		
 		// FIX_00080: Out Of Synch in demos. Tries recovering OOS in old demos v27/28/29/116/117/118. New: v30/v119.
 		if(ver==BYTEVERSION) 
-			kread(recfilep,ud.wchoice[i],sizeof(ud.wchoice[0]));
+			for(j=0;j<MAX_WEAPONS;j++) ud.wchoice[i][j] = demo_read_le(recfilep,4);
 	 }
 
      ud.god = ud.cashman = ud.eog = ud.showallmap = 0;
@@ -8745,30 +8945,30 @@ void opendemowrite(void)
 //  if ((frecfilep = fopen(d,"wb")) == -1) return;
     if ((frecfilep = fopen(fullpathdemofilename,"wb")) == NULL) return;
 // CTW END - MODIFICATION
-    fwrite(&dummylong,4,1,frecfilep);
+    demo_write_le(frecfilep,dummylong,4);
     fwrite(&ver,sizeof(uint8_t ),1,frecfilep);
 	// FIX_00062: Better support and identification for GRP and CON files for 1.3/1.3d/1.4/1.5
-	fwrite((int32_t *)groupefil_crc32,sizeof(groupefil_crc32),1,frecfilep);
-    fwrite((uint8_t  *)&ud.volume_number,sizeof(uint8_t ),1,frecfilep);
-    fwrite((uint8_t  *)&ud.level_number,sizeof(uint8_t ),1,frecfilep);
-    fwrite((uint8_t  *)&ud.player_skill,sizeof(uint8_t ),1,frecfilep);
-    fwrite((uint8_t  *)&ud.m_coop,sizeof(uint8_t ),1,frecfilep);
-    fwrite((uint8_t  *)&ud.m_ffire,sizeof(uint8_t ),1,frecfilep);
-    fwrite((short *)&ud.multimode,sizeof(short),1,frecfilep);
-    fwrite((short *)&ud.m_monsters_off,sizeof(short),1,frecfilep);
-    fwrite((int32 *)&ud.m_respawn_monsters,sizeof(int32),1,frecfilep);
-    fwrite((int32 *)&ud.m_respawn_items,sizeof(int32),1,frecfilep);
-    fwrite((int32 *)&ud.m_respawn_inventory,sizeof(int32),1,frecfilep);
-    fwrite((int32 *)&ud.playerai,sizeof(int32),1,frecfilep);
+	for(i=0;i<MAXGROUPFILES;i++) demo_write_le(frecfilep,groupefil_crc32[i],4);
+    demo_write_le(frecfilep,ud.volume_number,1);
+    demo_write_le(frecfilep,ud.level_number,1);
+    demo_write_le(frecfilep,ud.player_skill,1);
+    demo_write_le(frecfilep,ud.m_coop,1);
+    demo_write_le(frecfilep,ud.m_ffire,1);
+    demo_write_le(frecfilep,ud.multimode,2);
+    demo_write_le(frecfilep,ud.m_monsters_off,2);
+    demo_write_le(frecfilep,ud.m_respawn_monsters,4);
+    demo_write_le(frecfilep,ud.m_respawn_items,4);
+    demo_write_le(frecfilep,ud.m_respawn_inventory,4);
+    demo_write_le(frecfilep,ud.playerai,4);
     fwrite((uint8_t  *)&ud.user_name[0][0],sizeof(ud.user_name),1,frecfilep);
-    fwrite((int32 *)&ud.auto_run,sizeof(int32),1,frecfilep);
+    demo_write_le(frecfilep,ud.auto_run,4);
     fwrite((uint8_t  *)boardfilename,sizeof(boardfilename),1,frecfilep);
 
     for(i=0;i<ud.multimode;i++)
 	{    
-		fwrite((int32 *)&ps[i].aim_mode,sizeof(uint8_t ),1,frecfilep); // seems wrong; prolly not needed anyway
+		demo_write_le(frecfilep,ps[i].aim_mode,1);
 		// FIX_00080: Out Of Synch in demos. Tries recovering OOS in old demos v27/28/29/116/117/118. New: v30/v119.
-		fwrite(ud.wchoice[i],sizeof(ud.wchoice[0]),1,frecfilep);
+		{ int j; for(j=0;j<MAX_WEAPONS;j++) demo_write_le(frecfilep,ud.wchoice[i][j],4); }
 	}
 
     totalreccnt = 0;
@@ -8785,6 +8985,7 @@ void record(void)
                  totalreccnt++;
                  if (ud.reccnt >= RECSYNCBUFSIZ)
                  {
+              demo_swap_inputs(recsync, ud.reccnt);
               dfwrite(recsync,sizeof(input)*ud.multimode,ud.reccnt/ud.multimode,frecfilep);
                           ud.reccnt = 0;
                  }
@@ -8797,10 +8998,11 @@ void closedemowrite(void)
          {
         if (ud.reccnt > 0)
         {
+            demo_swap_inputs(recsync, ud.reccnt);
             dfwrite(recsync,sizeof(input)*ud.multimode,ud.reccnt/ud.multimode,frecfilep);
 
-            fseek(frecfilep,SEEK_SET,0L);
-            fwrite(&totalreccnt,sizeof(int32_t),1,frecfilep);
+            fseek(frecfilep,0L,SEEK_SET);
+            demo_write_le(frecfilep,totalreccnt,4);
             ud.recstat = ud.m_recstat = 0;
         }
         fclose(frecfilep);
@@ -8886,6 +9088,17 @@ int32_t playback(void)
         enterlevel(MODE_DEMO);
     }
 
+#ifdef PORT_STDL
+    if (stdl_bench_tics)
+    {
+        if (foundemo == 0)
+            stdl_bench_finish("no demo");
+        ps[myconnectindex].gm &= ~MODE_MENU;
+        in_menu = 0;
+        KB_FlushKeyboardQueue();
+    }
+    else
+#endif
     if(foundemo == 0 || in_menu || KB_KeyWaiting() || numplayers > 1)
     {
         FX_StopAllSounds();
@@ -8900,16 +9113,63 @@ int32_t playback(void)
 
     k = 0;
 
+#ifdef PORT_STDL
+    if (stdl_bench_tics)
+        stdl_bench_start();
+#endif
     while (ud.reccnt > 0 || foundemo == 0)
     {
 
+#ifdef PORT_STDL
+        /* The timedemo: N tics a frame and the clock moved with them, so
+           every build runs the same tics and draws the same frames. */
+        if(foundemo && stdl_bench_tics)
+        {
+            uint32_t bt = stdl_bench_now();
+            for (t = 0; t < stdl_bench_tics && ud.reccnt > 0; t++)
+            {
+                if ((i == 0) || (i >= RECSYNCBUFSIZ))
+                {
+                    i = 0;
+                    l = min(ud.reccnt,RECSYNCBUFSIZ);
+                    lzw_classic = demo_classic;
+                    kdfread(recsync,sizeof(input)*ud.multimode,l/ud.multimode,recfilep);
+                    lzw_classic = 0;
+                    demo_swap_inputs(recsync, (l/ud.multimode)*ud.multimode);
+                }
+                for(j=connecthead;j>=0;j=connectpoint2[j])
+                {
+                   copybufbyte(&recsync[i],&inputfifo[movefifoend[j]&(MOVEFIFOSIZ-1)][j],sizeof(input));
+                   movefifoend[j]++;
+                   i++;
+                   ud.reccnt--;
+                }
+                domovethings();
+                if (stdl_bench_check)
+                {
+                    /* the hash is not the game's: kept out of its time */
+                    uint32_t h0 = stdl_bench_now();
+                    stdl_bench_tic(bench_state_hash());
+                    bt += stdl_bench_now() - h0;
+                }
+            }
+            totalclock = lockclock;
+            stdl_bench_acc[BENCH_LOGIC] += stdl_bench_now() - bt;
+            if (ps[myconnectindex].gm & (MODE_EOL|MODE_END|MODE_RESTART))
+                stdl_bench_finish("left the demo");
+        }
+        else
+#endif
         if(foundemo) while ( totalclock >= (lockclock+TICSPERFRAME) )
         {
             if ((i == 0) || (i >= RECSYNCBUFSIZ))
             {
                 i = 0;
                 l = min(ud.reccnt,RECSYNCBUFSIZ);
+                lzw_classic = demo_classic;
                 kdfread(recsync,sizeof(input)*ud.multimode,l/ud.multimode,recfilep);
+                lzw_classic = 0;
+                demo_swap_inputs(recsync, (l/ud.multimode)*ud.multimode);
             }
 
             for(j=connecthead;j>=0;j=connectpoint2[j])
@@ -8933,8 +9193,33 @@ int32_t playback(void)
             }
 
             j = min(max((totalclock-lockclock)*(65536/TICSPERFRAME),0),65536);
+#ifdef PORT_STDL
+            if (stdl_bench_tics)
+            {
+                uint32_t bt, bt2;
+                j = 65536;
+                if (port_poison)
+                {
+                    /* +poison: the view filled with one colour first, so
+                       what the engine leaves undrawn shows */
+                    int32_t y;
+                    for (y = windowy1; y <= windowy2; y++)
+                        memset(frameplace + ylookup[y] + windowx1, port_poison,
+                               windowx2 - windowx1 + 1);
+                }
+                bt = stdl_bench_now();
+                displayrooms(screenpeek,j);
+                bt2 = stdl_bench_now();
+                displayrest(j);
+                stdl_bench_acc[BENCH_ROOMS] += bt2 - bt;
+                stdl_bench_acc[BENCH_REST] += stdl_bench_now() - bt2;
+            }
+            else
+#endif
+            {
             displayrooms(screenpeek,j);
             displayrest(j);
+            }
 
             if(ud.multimode > 1 && ps[myconnectindex].gm )
                 getpackets();
@@ -8993,9 +9278,17 @@ int32_t playback(void)
 
 		getpackets();
         nextpage();
+#ifdef PORT_STDL
+        if (stdl_bench_done())
+            stdl_bench_finish("frames");
+#endif
 
         if( ps[myconnectindex].gm==MODE_END || ps[myconnectindex].gm==MODE_GAME )
         {
+#ifdef PORT_STDL
+            if (stdl_bench_tics)
+                stdl_bench_finish("demo became a game");
+#endif
             if(foundemo)
                 kclose(recfilep);
             ud.playing_demo_rev = 0;
@@ -9004,6 +9297,10 @@ int32_t playback(void)
     }
     kclose(recfilep);
 	ud.playing_demo_rev = 0;
+#ifdef PORT_STDL
+    if (stdl_bench_tics)
+        stdl_bench_finish("end");
+#endif
     if(ps[myconnectindex].gm&MODE_MENU)
 	{
 		goto RECHECK;

@@ -43,8 +43,7 @@
    which a texture lies over with no copy; each present converts it into
    TT Low's eight planes. */
 #include <SDL2/SDL_stdl.h>
-#include <SDL2/SDL_stdl_bench.h>
-static void stdl_bench_frame(void);
+#include "stdl_bench.h"
 #endif
 
 
@@ -199,6 +198,9 @@ static void go_to_new_vid_mode(int w, int h)
 	getvalidvesamodes();
 
 	SDL_SetHint(STDL_SDL2_HINT_PAGES, "3");
+	/* +screencheck: STDL checks every flip against a model of the screen */
+	if (stdl_bench_screencheck)
+		SDL_SetHint(STDL_SDL2_HINT_CHECK, "1");
 	window = SDL_CreateWindow(titleName, SDL_WINDOWPOS_CENTERED,
 		SDL_WINDOWPOS_CENTERED, w, h, 0);
 	SDL_CHECK_NOT_NULL(window, "create window");
@@ -286,10 +288,47 @@ static void go_to_new_vid_mode(int w, int h)
 #endif
 
 #ifdef PORT_STDL
+static void copy_box(int x, int y, int w, int h)
+{
+	SDL_Rect r;
+	if (w <= 0 || h <= 0)
+		return;
+	r.x = x; r.y = y; r.w = w; r.h = h;
+	SDL_CHECK_SUCCESS(SDL_RenderCopy(renderer, texture, &r, &r));
+}
+
+/*
+ * The 3D view is new every frame: its box, out to whole 16-pixel groups,
+ * converts without STDL's compare. The rest (status bar, border) is
+ * copied compared, so only the groups that changed convert.
+ */
 static void present_framebuffer(void)
 {
-	/* The baseline: the whole frame converted every present. */
-	SDL_CHECK_SUCCESS(SDL_RenderCopy(renderer, texture, NULL, NULL));
+	int w = surface->w, h = surface->h;
+	int x0 = windowx1 & ~15, x1 = (windowx2 + 16) & ~15;
+	int y0 = windowy1, y1 = windowy2 + 1;
+
+	if (x1 > w) x1 = w;
+	if (y1 > h) y1 = h;
+	if (stdl_bench_fullcopy)
+	{
+		copy_box(0, 0, w, h);
+	}
+	else if (x0 < 0 || y0 < 0 || x0 >= x1 || y0 >= y1)
+	{
+		STDL_SDL2_SetCompare(renderer, 1);
+		copy_box(0, 0, w, h);
+	}
+	else
+	{
+		STDL_SDL2_SetCompare(renderer, 0);
+		copy_box(x0, y0, x1 - x0, y1 - y0);
+		STDL_SDL2_SetCompare(renderer, 1);
+		copy_box(0, 0, w, y0);
+		copy_box(0, y1, w, h - y1);
+		copy_box(0, y0, x0, y1 - y0);
+		copy_box(x1, y0, w - x1, y1 - y0);
+	}
 	SDL_RenderPresent(renderer);
 }
 #else
@@ -1331,7 +1370,7 @@ void _nextpage(void)
 	present_framebuffer();
 
 #ifdef PORT_STDL
-	stdl_bench_frame();
+	stdl_bench_frame(renderer, surface->pixels, surface->w, surface->h, surface->pitch);
 #endif
 
 	//sprintf(bmpName,"%d.bmp",counter++);
@@ -1712,6 +1751,9 @@ void sampletimer(void)
 	int32_t n;
 	
 	if (!timerfreq) return;
+#ifdef PORT_STDL
+	if (stdl_bench_running()) return; /* the timedemo moves totalclock itself */
+#endif
 
 	i = SDL_GetTicks();
 
@@ -1743,81 +1785,3 @@ int gettimerfreq(void)
 	return timerticspersec;
 }
 
-#ifdef PORT_STDL
-/*
- * Frame timing for the Atari baseline. Every BENCH_FRAMES presents, one
- * line goes to BENCH.LOG: the frames' mean time from present to present,
- * and of it the present's conversion to planes and its flip (the flip
- * includes any wait for the display), from STDL's own counters. All at
- * STDL's 38,400Hz clock. Whatever is left is the game: logic and drawing.
- */
-#define BENCH_FRAMES 64
-
-/* Filled by the game's main loop: logic, the 3D view, the rest of the
-   frame's drawing (counter ticks), and the logic tics run. */
-uint32_t stdl_bench_acc[4];
-
-uint32_t stdl_bench_now(void)
-{
-	return (uint32_t)SDL_GetPerformanceCounter();
-}
-
-static void bench_ms(char *out, uint32_t ticks, int frames)
-{
-	/* hundredths of a millisecond a frame: ticks * 100000 / 38400 */
-	uint32_t c = (uint32_t)(((uint64_t)ticks * 100000u) / (38400u * (uint32_t)frames));
-	sprintf(out, "%lu.%02lu", (unsigned long)(c / 100), (unsigned long)(c % 100));
-}
-
-static void stdl_bench_frame(void)
-{
-	static Uint64 t0;
-	static int frames;
-	Uint64 now = SDL_GetPerformanceCounter();
-	Uint32 convert, flip, total, fps100, tics;
-	char st[16], sc[16], sf[16], sl[16], sr[16], sx[16], so[16], spt[16];
-	FILE *log;
-
-	if (t0 == 0)
-	{
-		STDL_SDL2_GetPresentTimes(renderer, &convert, &flip, 1);
-		memset(stdl_bench_acc, 0, sizeof(stdl_bench_acc));
-		t0 = now;
-		frames = 0;
-		return;
-	}
-	if (++frames < BENCH_FRAMES)
-		return;
-
-	STDL_SDL2_GetPresentTimes(renderer, &convert, &flip, 1);
-	total = (Uint32)(now - t0);
-	tics = stdl_bench_acc[3];
-	bench_ms(st, total, frames);
-	bench_ms(sc, convert, frames);
-	bench_ms(sf, flip, frames);
-	bench_ms(sl, stdl_bench_acc[0], frames);
-	bench_ms(sr, stdl_bench_acc[1], frames);
-	bench_ms(sx, stdl_bench_acc[2], frames);
-	bench_ms(so, total - convert - flip - stdl_bench_acc[0] - stdl_bench_acc[1] - stdl_bench_acc[2], frames);
-	bench_ms(spt, stdl_bench_acc[0], tics ? (int)tics : 1);
-	fps100 = (Uint32)(((uint64_t)frames * 38400u * 100u) / (total ? total : 1));
-
-	/* Per frame, in ms: all, then logic (with its tics a frame and ms a
-	   tic), the 3D view, the rest of the drawing, STDL's conversion and
-	   flip, and whatever is left (events, timers, the loop itself). */
-	log = fopen("BENCH.LOG", "a");
-	if (log != NULL)
-	{
-		fprintf(log, "clock %lu frames %d ms %s fps %lu.%02lu | logic %s (%lu.%02lu tics, %s/tic) view %s rest %s convert %s flip %s other %s\n",
-			(unsigned long)totalclock, frames, st,
-			(unsigned long)(fps100 / 100), (unsigned long)(fps100 % 100),
-			sl, (unsigned long)(tics * 100 / frames / 100), (unsigned long)(tics * 100 / frames % 100), spt,
-			sr, sx, sc, sf, so);
-		fclose(log);
-	}
-
-	memset(stdl_bench_acc, 0, sizeof(stdl_bench_acc));
-	t0 = SDL_GetPerformanceCounter();
-	frames = 0;
-}
-#endif
