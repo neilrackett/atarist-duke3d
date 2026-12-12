@@ -16,6 +16,7 @@
 #   MACHINE   tt (default), falcon, st, ste, megaste
 #   TOS       the TOS image (default tmp/tos/etos512uk.img)
 #   SHOT=1    a screenshot after the end (tmp/runs/NAME/shots)
+#   MEMSIZE   an ST's ST-RAM in MB (default 4)
 #
 # Hatari runs cycle-exact, as a TT with 4MB of ST-RAM and 16MB of TT-RAM
 # (a Falcon with 14MB), fast-forwarded: the program's own clock is the
@@ -44,7 +45,7 @@ printf '%s\n' "$ARGS" > "$RUN/hd/DUKEARGS.TXT"
 case $MACHINE in
   tt)     MACHOPTS="--machine tt --mmu off --memsize 4 --ttram 16 --addr24 off" ;;
   falcon) MACHOPTS="--machine falcon --mmu off --fpu none --memsize 14 --monitor vga" ;;
-  st|ste|megaste) MACHOPTS="--machine $MACHINE --memsize 4" ;;
+  st|ste|megaste) MACHOPTS="--machine $MACHINE --memsize ${MEMSIZE:-4}" ;;
   *) echo "$0: unknown MACHINE $MACHINE" >&2; exit 2 ;;
 esac
 

@@ -24,6 +24,9 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 
 `tools/hatari_bench.sh` runs a timedemo in Hatari, and
 `tools/emumd_bench.sh` the same with the Duke3D Accelerator, in EmuMD.
+In play, outside the timedemo, `BENCH.LOG` gets a line every 64 frames
+(or 10 s): the frame's time, its tics and their logic, so a real
+machine can be timed as it plays (`/v1 /l1` starts E1L1).
 
 ## How fast
 
@@ -63,38 +66,48 @@ The whole demos on a TT with the accelerator:
 DEMO1's player dies two thirds of the way through, and a dead player's
 view is tilted: the RP2040 turns that onto its view too.
 
-### On a real TT
+### In play
+
+The timedemo runs one tic a frame. In play the game owes a tic for every
+1/30 s, but it takes one in only when `faketimerhandler` runs, one a
+call, and runs those before the next frame. The engine calls it as it
+draws:
+
+- **The Atari drawing the view:** it is called many times a frame, so
+  the game keeps time and drops frames, as long as a tic's logic fits in
+  1/30 s.
+- **With the accelerator, as planes:** the Atari's engine draws almost
+  nothing, so it is called about once a frame and the game runs one tic
+  a frame. Where a frame takes longer than 1/30 s, the game slows down
+  rather than dropping frames, and plays as the timedemo does. In
+  Hatari, standing in E1L1: the TT draws 35.9 frames a second at the
+  game's full speed; the Falcon 15.0, at half of it.
 
 A real TT is slower than Hatari's. STDL's CPUCHK, from a real machine,
 says 2.27 times as long. The Quake Accelerator's TT port took about 1.45
-times as long on a real TT as in EmuMD. So the timedemo would run at
-about 9 to 13 frames a second on a real TT, and the whole demos at 9 to
-18.
+times as long on a real TT as in EmuMD. So with the accelerator a real
+TT would play at about 9 to 18 frames a second, as the demos run, with
+the game at 30 to 60% of its speed.
 
-The timedemo runs one tic a frame, which play doesn't. In play, the game
-runs a tic for every 1/30 s that has passed, as many as the last frame
-took: it drops frames, not game speed. A frame of D ms of drawing with L
-ms of logic a tic takes D / (1 - L / 33.3) ms, so the logic's share
-grows with the frame. With the accelerator, the logic is now most of a
-TT's frame:
-
-| on a real TT | DEMO3: L 12.6, D 26.1 in Hatari | DEMO2: L 19.1, D 29.7 |
-| --- | --- | --- |
-| 1.45 times Hatari | 83 ms (12.0 fps) | 258 ms (3.9 fps) |
-| 2.27 times Hatari | 411 ms (2.4 fps) | none: a tic takes 43 ms |
-
-Where a tic's logic takes more than 1/30 s, the game can't keep up at
-all. Only a real TT can say which factor holds.
+Keeping time instead would cost frames: the logic is 12 to 19 ms a tic
+in Hatari, 18 to 43 ms on a real TT, so a busy scene might not keep up
+with 30 tics a second at all.
 
 - **Standalone**, a real TT plays at 2 to 3 frames a second in low
   detail.
 - **With the Duke3D Accelerator**, the Atari's part of a frame besides
-  the logic is 40 to 70% less than it was, and the logic decides the
-  frame rate in play.
-- **The ST runs.** On an ST, the logic alone is 216 ms a tic (6.5 times
-  real time), and the weapon, status bar and conversion take about 1.5 s
-  more a frame. So an ST runs the game, with or without the
-  accelerator, but it can't play it.
+  the logic is 40 to 70% less than it was, and the logic is now a
+  quarter to two fifths of a frame.
+- **An ST runs the game, but can't play it.** It needs 4 MB: with 2 MB
+  TOS says there is not enough memory. With 4 MB, 192 KB is left for the
+  art cache, so it loads tiles from the disk as it goes. In Hatari's
+  STE, standing in E1L1 in low detail, a tic's logic is 124 ms, nearly
+  four times the 1/30 s it has. The game runs about 86 tics between
+  pictures, a picture every 15 s, at a fifth of its speed. With the
+  accelerator, a picture every 4.2 s, 28 tics apart, still at a fifth
+  of its speed. A plain 8 MHz ST runs it too. Its screen has 16 colours,
+  chosen by STDL from those on the screen, and STDL's ST path is meant
+  for testing, not for play.
 
 No real Falcon has been timed: Hatari's Falcon is its TT at half the
 clock.
@@ -112,8 +125,8 @@ What was done for the TT's own speed, each measured in the timedemo:
 With the accelerator, the Atari no longer draws or converts the view.
 What is left of its frame:
 - **Logic:** 12 to 19 ms a tic in Hatari, across the actors, effectors,
-  clipping and the CON interpreter. In play it is paid 30 times a
-  second, whatever the frame rate.
+  clipping and the CON interpreter, a quarter to two fifths of a
+  frame.
 - **The copy:** 64,000 bytes of planes a frame into ST-RAM, 8.9 ms,
   already in `movem.l` runs.
 - **The text:** the small pictures the Atari draws sharp, 2 to 5 ms a
@@ -126,7 +139,8 @@ MD/DOOM runs Doom. Duke's state (4,096 sprites, 8,192 walls, its CON
 code and actors) is several times the RP2040's RAM, which is why the
 accelerator draws and the Atari plays. So the drawing is close to as
 cheap as this design makes it: the logic is the limit, and making it
-faster is the next step for play on a real TT.
+faster is the next step for play on a real TT. On an ST, the logic alone
+is several times too slow, whatever draws the view.
 
 ## Known limits
 

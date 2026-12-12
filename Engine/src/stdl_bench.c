@@ -4,7 +4,8 @@
  *
  * Timing for the Atari port, and the timedemo that compares builds.
  *
- * In play, every BENCH_FRAMES presents one line goes to BENCH.LOG: the
+ * In play, every BENCH_FRAMES presents, or every 10 s if that is sooner,
+ * one line goes to BENCH.LOG: the
  * frames' mean time from present to present, split into the game's
  * logic, the 3D view, the rest of the drawing, and STDL's conversion to
  * planes and flip (the flip includes any wait for the display).
@@ -296,7 +297,8 @@ void stdl_bench_frame(struct SDL_Renderer *renderer, const uint8_t *pixels,
 		frames = 0;
 		return;
 	}
-	if (++frames < BENCH_FRAMES)
+	/* every BENCH_FRAMES frames, or every 10 s where they are slower */
+	if (++frames < BENCH_FRAMES && now - t0 < 38400u * 10u)
 		return;
 
 	STDL_SDL2_GetPresentTimes(renderer, &convert, &flip, 1);

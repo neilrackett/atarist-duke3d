@@ -141,9 +141,11 @@ As planes, the TT no longer converts the view: STDL's conversion of the
 screen goes from 22 ms a frame to 1.4, and the view's copy is 8.9 ms.
 The whole of `DEMO1.DMO` goes from 116.5 ms a frame to 45.6, and of
 `DEMO2.DMO` from 85.7 to 48.9. What is left is mostly the game's logic,
-12 to 19 ms a tic, which in play is paid 30 times a second whatever the
-frame rate. [doc/ATARI.md](../doc/ATARI.md) has the rest, and what that
-means on a real TT.
+12 to 19 ms a tic. In play the game then runs one tic a frame, so where a
+frame takes longer than 1/30 s it slows down rather than dropping
+frames. An ST runs it, but can't play it: its logic alone is several
+times too slow. [doc/ATARI.md](../doc/ATARI.md) has the rest, and what
+that means on a real TT.
 
 ## Building
 
