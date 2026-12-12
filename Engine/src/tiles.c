@@ -28,6 +28,7 @@ uint8_t  gotpic[(MAXTILES+7)>>3];
 
 void setviewtotile(short tilenume, int32_t tileWidth, int32_t tileHeight)
 {
+    SC_DREW();
     int32_t i, j;
     
     /* DRAWROOMS TO TILE BACKUP&SET CODE */

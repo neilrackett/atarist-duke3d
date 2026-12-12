@@ -2830,6 +2830,7 @@ static int bunchfront(int32_t firstBunchID, int32_t secondBunchID)
 */
 void drawrooms(int32_t daposx, int32_t daposy, int32_t daposz,short daang, int32_t dahoriz, short dacursectnum)
 {
+    SC_DREW();
     int32_t i, j, z, closest;
 	//Ceiling and Floor height at the player position.
 	int32_t cz, fz;
@@ -3833,6 +3834,7 @@ static void dorotatesprite (int32_t sx, int32_t sy, int32_t z, short a, short pi
                             int8_t dashade, uint8_t  dapalnum, uint8_t  dastat, int32_t cx1,
                             int32_t cy1, int32_t cx2, int32_t cy2)
 {
+    SC_DREW();
     int32_t cosang, sinang, v, nextv, dax1, dax2, oy, bx, by, ny1, ny2;
     int32_t i, x, y, x1, y1, x2, y2, gx1, gy1;
     uint8_t* bufplc;
@@ -4471,6 +4473,7 @@ static int clipinsideboxline(int32_t x, int32_t y, int32_t x1, int32_t y1, int32
 
 void drawline256 (int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint8_t  col)
 {
+    SC_DREW();
     int32_t dx, dy, i, j, inc, plc, daend;
     uint8_t* p;
     col = palookup[0][col];
@@ -5718,6 +5721,7 @@ static void drawsprite (int32_t snum)
  */
 void drawmasks(void)
 {
+    SC_DREW();
     int32_t i, j, k, l, gap, xs, ys, xp, yp, yoff, yspan;
     /* int32_t zs, zp; */
 
@@ -7709,6 +7713,7 @@ void draw2dscreen(int32_t posxe, int32_t posye, short ange, int32_t zoome, short
  */
 void printext256(int32_t xpos, int32_t ypos, short col, short backcol, char*  name, uint8_t  fontsize)
 {
+    SC_DREW();
     int32_t stx, i, x, y, charxsiz;
     uint8_t  *fontptr, *letptr, *ptr;
 
@@ -8066,6 +8071,8 @@ void flushperms(void)
 // Render a sprite on screen. This is used by the Engine but also the Game module
 // when drawing the HUD or the Weapon held by the player !!!
 #ifdef SIDECART
+uint32_t sc_drawn;
+
 /* Game/src/sc_duke.c */
 int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
               int8_t dashade, uint8_t dapalnum, uint8_t dastat, int32_t cx1,
@@ -8697,6 +8704,7 @@ static int clippoly (int32_t npoints, int32_t clipstat)
 
 void drawmapview(int32_t dax, int32_t day, int32_t zoome, int16_t ang)
 {
+    SC_DREW();
     walltype *wal;
     sectortype *sec;
     spritetype *spr;
@@ -9033,6 +9041,7 @@ void drawmapview(int32_t dax, int32_t day, int32_t zoome, int16_t ang)
 
 void clearview(int32_t dacol)
 {
+    SC_DREW();
     int32_t y, dx;
     uint8_t* p;
 
@@ -9054,6 +9063,7 @@ void clearview(int32_t dacol)
 
 void clearallviews(int32_t dacol)
 {
+    SC_DREW();
     int32_t i;
 
     if (qsetmode != 200) return;
@@ -9079,6 +9089,7 @@ void clearallviews(int32_t dacol)
 
 void plotpixel(int32_t x, int32_t y, uint8_t  col)
 {
+    SC_DREW();
     drawpixel(ylookup[y]+x+frameplace,(int32_t)col);
 }
 
@@ -9098,6 +9109,7 @@ int32_t bakwindowx2[4], bakwindowy2[4];
 
 void setviewback(void)
 {
+    SC_DREW();
     int32_t i, j, k;
 
     if (setviewcnt <= 0) return;
@@ -9146,6 +9158,7 @@ void preparemirror(int32_t dax, int32_t day, int32_t daz,
 
 void completemirror(void)
 {
+    SC_DREW();
     int32_t i, dy;
     intptr_t p;
 

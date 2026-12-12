@@ -155,6 +155,16 @@ int clipinsidebox(int32_t x, int32_t y, int16_t wallnum, int32_t walldist);
     extern int32_t tilefileoffs[MAXTILES];
     extern int32_t totalclocklock;
 
+#ifdef SIDECART
+/* counted at each drawing into frameplace, so that a present over the
+   cartridge's planes can leave out its copies of the rest of the screen
+   when nothing was drawn since the last (display.c) */
+extern uint32_t sc_drawn;
+#define SC_DREW() ((void)sc_drawn++)
+#else
+#define SC_DREW() ((void)0)
+#endif
+
 #ifdef __cplusplus
 }
 #endif

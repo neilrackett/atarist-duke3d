@@ -310,6 +310,11 @@ static void copy_box(int x, int y, int w, int h)
 int sc_present_planes(int *fresh);
 void sc_palette(const uint8_t *bgrx);
 
+/* sc_drawn when the rest of the screen was last copied with planes in
+   the view's box, and the planes presents that copied none of it */
+static uint32_t pl_drawn;
+unsigned long sc_copies_left;
+
 /* the page STDL shows, for sc_duke.c */
 const uint8_t *display_shown_page(void)
 {
@@ -345,6 +350,7 @@ int display_st_colours(const uint8_t *map, const uint8_t *rgb)
 void display_clear(void)
 {
 	SDL_RenderClear(renderer);
+	SC_DREW();
 }
 #endif
 #endif
@@ -359,17 +365,51 @@ static void present_framebuffer(void)
 
 	if (sc_present_planes(&fresh))
 	{
+		const int rest = y0 > 0 || y1 < h || x0 > 0 || x1 < w;
+
 		/* the view's box is the cartridge's: the rest, compared unless
-		   the planes were there before */
-		STDL_SDL2_SetCompare(renderer, !fresh);
-		copy_box(0, 0, w, y0);
-		copy_box(0, y1, w, h - y1);
-		copy_box(0, y0, x0, y1 - y0);
-		copy_box(x1, y0, w - x1, y1 - y0);
-		STDL_SDL2_SetCompare(renderer, 1);
+		   the planes were there before, and only if something was drawn
+		   since it was last copied (the status bar is drawn when what
+		   it shows changes) */
+		if (rest && (fresh || sc_drawn != pl_drawn))
+		{
+			STDL_SDL2_SetCompare(renderer, !fresh);
+			copy_box(0, 0, w, y0);
+			copy_box(0, y1, w, h - y1);
+			copy_box(0, y0, x0, y1 - y0);
+			copy_box(x1, y0, w - x1, y1 - y0);
+			STDL_SDL2_SetCompare(renderer, 1);
+			pl_drawn = sc_drawn;
+		}
+		else
+		{
+			/* a group of it, compared: STDL flips only after a copy, and
+			   the planes are on the page it is to show */
+			if (y1 < h)
+				copy_box(0, y1, 16, 1);
+			else if (y0 > 0)
+				copy_box(0, 0, 16, 1);
+			else if (x0 > 0)
+				copy_box(0, y0, 16, 1);
+			else if (x1 < w)
+				copy_box(x1, y0, 16, 1);
+			else
+			{
+				/* no rest: the box is the whole screen. A corner group of
+				   the game's pixels kept black, converted over the planes
+				   for one frame at most, then the same as STDL has it */
+				memset((uint8_t *)surface->pixels + (h - 1) * surface->pitch +
+				       w - 16, 0, 16);
+				copy_box(w - 16, h - 1, 16, 1);
+			}
+			if (rest)
+				sc_copies_left++;
+		}
 		SDL_RenderPresent(renderer);
 		return;
 	}
+	/* copied whole: the next planes present copies again */
+	pl_drawn = sc_drawn - 1;
 	if (fresh)
 	{
 #ifndef M68K_020

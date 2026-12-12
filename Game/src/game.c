@@ -9370,6 +9370,7 @@ int32_t playback(void)
                     /* +poison: the view filled with one colour first, so
                        what the engine leaves undrawn shows */
                     int32_t y;
+                    SC_DREW();
                     for (y = windowy1; y <= windowy2; y++)
                         memset(frameplace + ylookup[y] + windowx1, port_poison,
                                windowx2 - windowx1 + 1);

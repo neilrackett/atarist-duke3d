@@ -72,6 +72,8 @@ uint16_t *sc_merge4(const void *src, void *dst, uint32_t groups,
                     const uint32_t *spread, uint16_t *keep,
                     const void *base);
 void sc_replay4(const uint16_t *keep, long n, void *base);
+/* display.c: planes presents that copied none of the rest */
+extern unsigned long sc_copies_left;
 unsigned long sc_cacr_swap(unsigned long keep, unsigned long set);
 void sc_cacr_put(unsigned long value);
 
@@ -2528,6 +2530,12 @@ void sc_stats(char *buf, int size)
 	         st_small, st_planes ? st_tearly * 26 / st_planes : 0,
 	         st_planes ? st_tunpack * 26 / st_planes : 0,
 	         st_planes ? st_trepack * 26 / st_planes : 0);
+	if (sc_copies_left)
+	{
+		const size_t n = strlen(buf);
+		snprintf(buf + n, size - n, "; the rest of the screen not copied "
+		         "in %lu", sc_copies_left);
+	}
 #ifndef M68K_020
 	if (st_makes)
 	{
