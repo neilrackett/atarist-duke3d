@@ -10,10 +10,22 @@ and joystick. Each frame it sends the Multi-device the view, the sectors
 and walls that changed since it last sent them, and the sprites, as
 `animatesprites` leaves them, in and beside the sectors drawn last frame.
 The Multi-device's RP2040, at 400 MHz, draws the view with the game's own
-Build engine, ported to it, at half the width (up to 160 x 200), into the
-cartridge window. The Atari copies it to the screen, each pixel twice
-across, while the RP2040 draws the next, then draws the weapon and the
-status bar over it as usual.
+Build engine, ported to it, into the cartridge window, while the Atari
+runs the next frame's game.
+
+On a TT's or a Falcon's 256 colours, the RP2040 draws the view at half the
+screen's size each way (160 x 100 for the full view), draws the weapon and
+the other large pictures over it, and turns it into the screen's own 8
+bit-planes, each of its pixels 2 x 2 of the screen's. The Atari copies
+those to the screen as they are: it doesn't convert the view. It draws
+the small pictures over the view itself, at the screen's full size, so
+the text stays sharp, and converts only the 16-pixel groups under them.
+It draws the status bar as usual.
+
+On an ST's 16 colours, the RP2040 draws the view at half the width (up to
+160 x 200), the Atari converts it to the screen, each pixel twice across,
+and draws the weapon and the status bar over it. `+scchunky` makes a TT
+or a Falcon do the same.
 
 Without the Multi-device, or if it stops answering, `DUKE3D.TOS` draws
 the view itself, so one program serves both.
@@ -43,14 +55,20 @@ only the firmware there yourself: the game copies its GRP the first time.
 
 `+nosidecart` on the command line (or in `DUKEARGS.TXT`) leaves the
 cartridge alone; `+scsync` waits for each frame rather than drawing it
-while the Atari runs the next.
+while the Atari runs the next. On a TT or a Falcon, `+scchunky` sends the
+view as pixels, as on an ST, and `+scsmall=N` sets the largest picture
+(in pixels) the Atari draws over the view itself, 2,400 by default, 0 for
+none.
 
 ## Each level
 
 Once a level is loaded, the Atari sends its sectors and walls (MAP, a
 part at a time, each written to the card before the next) and the tiles
 it can show (LEVEL): those of its walls, floors, ceilings and sky first,
-then every frame its sprites can take, as `cacheit` marks them. The
+then every frame its sprites can take, as `cacheit` marks them, and the
+scraps things break into. With 8 planes, the pictures drawn over the
+view go too: the weapons, the HUD of the larger screen sizes and the
+fonts, though not the status bar. The
 RP2040 reads those tiles from its copy of the GRP and makes the level's
 pack in its flash: the map, the tiles, the palette's shades and
 remaps, the translucency table. A pack made before is taken from the
@@ -64,43 +82,68 @@ show it as softer textures and sprites.
 
 ## Each frame
 
-1. The Atari runs the game for frame N, and in `displayrooms`, in place
-   of `drawrooms`, `animatesprites` and `drawmasks` (`sc_frame`,
-   `Game/src/sc_duke.c`), it waits for frame N-1, copies it to the
-   screen, and sends frame N.
-2. The RP2040 draws frame N while the Atari draws the weapon and status
-   bar, presents, and runs the next frame's game.
+With 8 planes (`sc_planes_frame`, `Game/src/sc_duke.c`):
 
-So the view is a frame behind the game. The sectors the RP2040 drew come
-back with the view, for the next frame's sprites and the automap, and so
-do the tiles it used, for the game's `gotpic`.
+1. The Atari runs the game for frame N. In `displayrooms`, in place of
+   `drawrooms`, `animatesprites` and `drawmasks` (`sc_frame`), it makes
+   frame N's records: the view, the changed sectors and walls, and the
+   sprites.
+2. The weapon, the HUD and the text go through `rotatesprite` as usual,
+   and `sc_rotate` takes each one that falls over the view. A large or
+   translucent picture, or a turned or scaled one, goes into the frame as
+   a ROTATE record, for the RP2040 to draw over its view. A small solid
+   one (2,400 pixels at most, `+scsmall=N`) the Atari draws itself, into
+   its own frame buffer, after filling its 16-pixel groups with colour
+   255 to mark them.
+3. At present (`sc_present_planes`), the Atari copies frame N-1's planes
+   from the cartridge window to the screen (`sc_copy_planes`,
+   `sc_cart.S`), each row to two lines (four on a TT, which shows each
+   of the 240 lines twice), and sends frame N. The groups it marked it converts
+   with STDL's c2p and lays over the planes where they aren't 255. STDL
+   then converts the screen's border and status bar, if they changed,
+   and shows the screen.
+4. The RP2040 draws frame N's view at 160 x 100, then the ROTATE records
+   over it, and converts it to planes in place, while the Atari runs the
+   next frame's game.
 
-Mirrors and SE40's rooms over rooms are not drawn with the cartridge. A
-tilted view (when the player is dead, hit or looking aside) is drawn at
-160 by 160, as the game's own low detail draws it, and the TT turns it
-onto the screen.
+A tilted view (when the player is dead, hit or looking aside) is a ROTATE
+record too: the game draws its view into a tile and turns that onto the
+screen, so the RP2040 draws the view into a square of its RAM and turns
+it onto its 160 x 100.
+
+Without 8 planes, `sc_frame` waits for frame N-1, copies it as pixels
+for STDL to convert with the rest of the screen, and sends frame N. The
+weapon and the status bar the Atari draws as usual. A tilted view is
+drawn at 160 by 160, as the game's own low detail draws it, and the
+Atari turns it onto the screen.
+
+Either way, the view is a frame behind the game. The sectors the RP2040
+drew come back with the view, for the next frame's sprites and the
+automap, and so do the tiles it used, for the game's `gotpic`.
+
+The Atari draws the view itself for mirrors and SE40's rooms over rooms,
+and with 8 planes it falls back to the pixels for the menus, the help
+and the console, the automap, a camera's view, and a view taller than
+200 rows.
 
 ## Speed
 
 In Hatari, the shareware `DEMO3.DMO`'s first 120 frames in low detail (one
 tic a frame, `+bench=1`), ms a frame and frames a second:
 
-| | the Atari draws | the Duke3D Accelerator draws |
-| --- | --- | --- |
-| TT, 32 MHz, TT-RAM | 167.6 (6.0) | 78.3 (12.8) |
-| Falcon, 16 MHz, no fast RAM | 424.3 (2.4) | 190.2 (5.3) |
-| STE, 8 MHz | 5,985 (0.17) | 2,191 (0.46) |
+| | the Atari draws | the Duke3D Accelerator draws, as pixels | as planes |
+| --- | --- | --- | --- |
+| TT, 32 MHz, TT-RAM | 167.6 (6.0) | 78.3 (12.8) | 51.2 (19.5) |
+| Falcon, 16 MHz, no fast RAM | 424.3 (2.4) | 190.2 (5.3) | 121.5 (8.2) |
+| STE, 8 MHz | 5,985 (0.17) | 2,191 (0.46) | |
 
-On the TT the view's part of a frame goes from 107.8 ms to 18.8 (the
-copy, the records and `animatesprites`). The rest is the game's logic
-(12.4 ms a tic), the weapon and status bar (15 ms), STDL's conversion of
-the screen (22 ms) and its other work. A real TT takes about 2.3 times
-Hatari's time (STDL's CPUCHK), so expect 5 to 6 frames a second there,
-and fewer in play, where the game runs a tic for every 1/30 s that
-passes: a real TT's 28 ms of logic a tic leaves little for the rest. The
-logic, not the view, is the limit then. An ST runs it, but can't play
-it: its logic alone is 216 ms a tic. [doc/ATARI.md](../doc/ATARI.md) has
-the rest.
+As planes, the TT no longer converts the view: STDL's conversion of the
+screen goes from 22 ms a frame to 1.4, and the view's copy is 8.9 ms.
+The whole of `DEMO1.DMO` goes from 116.5 ms a frame to 45.6, and of
+`DEMO2.DMO` from 85.7 to 48.9. What is left is mostly the game's logic,
+12 to 19 ms a tic, which in play is paid 30 times a second whatever the
+frame rate. [doc/ATARI.md](../doc/ATARI.md) has the rest, and what that
+means on a real TT.
 
 ## Building
 
@@ -130,6 +173,7 @@ firmware: with a mismatch the Atari says so and draws the view itself.
 | `rp/src/md_build.c` | Makes a level's pack from the GRP |
 | `rp/src/md_pack.c` | The pack in flash |
 | `rp/src/duke/` | The Build engine's renderer (`r_engine.c`, `r_draw.c` from `Engine/src`), its walls in flash with the changed ones in RAM, its tiles in flash at full or half size, and its palette's shades made as they are used (`r_main.c`) |
+| `rp/src/duke/r_planes.c` | With 8 planes: the ROTATE records drawn over the view, and the view turned into the screen's planes |
 
 The RP2040's 264 KB of RAM is tight. 64 KB of it is the cartridge window
 the TT reads, whose two unread holes hold some of the renderer's tables.

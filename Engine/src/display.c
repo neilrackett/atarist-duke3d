@@ -302,11 +302,50 @@ static void copy_box(int x, int y, int w, int h)
  * converts without STDL's compare. The rest (status bar, border) is
  * copied compared, so only the groups that changed convert.
  */
+#ifdef SIDECART
+/* Game/src/sc_duke.c */
+int sc_present_planes(int *fresh);
+
+/* the page STDL shows, for sc_duke.c */
+const uint8_t *display_shown_page(void)
+{
+	const Uint8 *shown = NULL;
+
+	STDL_SDL2_GetShownPage(renderer, &shown, NULL);
+	return shown;
+}
+#endif
+
 static void present_framebuffer(void)
 {
 	int w = surface->w, h = surface->h;
 	int x0 = windowx1 & ~15, x1 = (windowx2 + 16) & ~15;
 	int y0 = windowy1, y1 = windowy2 + 1;
+#ifdef SIDECART
+	int fresh = 0;
+
+	if (sc_present_planes(&fresh))
+	{
+		/* the view's box is the cartridge's: the rest, compared unless
+		   the planes were there before */
+		STDL_SDL2_SetCompare(renderer, !fresh);
+		copy_box(0, 0, w, y0);
+		copy_box(0, y1, w, h - y1);
+		copy_box(0, y0, x0, y1 - y0);
+		copy_box(x1, y0, w - x1, y1 - y0);
+		STDL_SDL2_SetCompare(renderer, 1);
+		SDL_RenderPresent(renderer);
+		return;
+	}
+	if (fresh)
+	{
+		STDL_SDL2_SetCompare(renderer, 0);
+		copy_box(0, 0, w, h);
+		STDL_SDL2_SetCompare(renderer, 1);
+		SDL_RenderPresent(renderer);
+		return;
+	}
+#endif
 
 	if (x1 > w) x1 = w;
 	if (y1 > h) y1 = h;

@@ -25,6 +25,7 @@
 
 #include "duke_md_protocol.h"
 #include "r_build.h"
+#include "r_planes.h"
 #include "r_unpack.h"
 
 #include "md_arena.h"
@@ -158,6 +159,7 @@ int animateoffs(int16_t tilenum) {
 /* ---- The pack ----------------------------------------------------- */
 
 void R_Init(void) {
+  r_planes_init();
   R_SetPack(NULL);
 }
 
@@ -320,8 +322,22 @@ static void put_bits(uint8_t *dst, const uint8_t *src, unsigned n) {
   for (i = 0; i < n; i++) dst[MD_SWAP_BYTE(i)] = src[i];
 }
 
+/* A tilted view's drawing: the TT's tile, its rows and columns the other
+   way round, smaller by k / 16 if it must be to fit half the view's room
+   (the other half the canvas) and the renderer's tables. */
+#define R_TILT_BYTES (MD_VIEW_BYTES / 2)
+
+static void tilt_size(unsigned ttw, unsigned tth, unsigned *dw, unsigned *dh) {
+  unsigned k = 16;
+  while (k > 1 && ((tth * k / 16) * (ttw * k / 16) > R_TILT_BYTES ||
+                   tth * k / 16 > MAXXDIM || ttw * k / 16 > MAXYDIM))
+    k--;
+  *dw = tth * k / 16;
+  *dh = ttw * k / 16;
+}
+
 bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
-                   unsigned *w, unsigned *h, uint8_t *seen,
+                   unsigned *w, unsigned *h, bool *planes, uint8_t *seen,
                    uint8_t *gotpic_out, r_stats_t *st) {
   const uint16_t *vw = NULL;
   uint32_t at = 0;
@@ -374,6 +390,9 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
           s_ovf |= MD_OVF_SPRITES;
         }
         break;
+      case MD_REC_ROTATE:
+        if (n != MD_RT_WORDS) return false;
+        break; /* drawn after the view, below */
       default:
         break; /* reserved: passed over */
     }
@@ -381,22 +400,65 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
   }
   if (!vw) return false;
 
-  /* the view */
+  /* the view: a byte a pixel at MD_VIEW_PITCH, or for planes the canvas
+     in the room's second half (r_planes.c), or the tilted view's tile in
+     its first */
   {
+    const unsigned flags = vw[MD_VW_FLAGS];
+    const bool pl = (flags & MD_VWF_PLANES) != 0;
+    const bool tilt = pl && (flags & MD_VWF_TILT) != 0;
     const unsigned vwid = vw[MD_VW_W], vht = vw[MD_VW_H];
     const short sect = (short)vw[MD_VW_SECT];
+    r_canvas_t cv;
+    r_viewtile_t vt;
+    uint8_t *dest = view;
+    unsigned dw = vwid, dh = vht, dpitch = MD_VIEW_PITCH;
+
     if (vwid < 2 || vwid > MD_VIEW_MAX_W || vht < 1 || vht > MD_VIEW_MAX_H ||
         sect < 0 || sect >= numsectors)
       return false;
+    if (pl) {
+      cv.sx1 = (int16_t)vw[MD_VW_SX1];
+      cv.sy1 = (int16_t)vw[MD_VW_SY1];
+      cv.sx2 = (int16_t)vw[MD_VW_SX2];
+      cv.sy2 = (int16_t)vw[MD_VW_SY2];
+      if (cv.sx1 < 0 || (cv.sx1 & 15) || ((cv.sx2 + 1) & 15) ||
+          cv.sx2 >= 320 || cv.sx2 <= cv.sx1 || cv.sy1 < 0 ||
+          cv.sy2 >= R_MAXSCREENY || cv.sy2 < cv.sy1 ||
+          vwid != (unsigned)(cv.sx2 - cv.sx1 + 1) / 2 ||
+          vht != (unsigned)(cv.sy2 - cv.sy1 + 2) / 2 ||
+          vht > MD_VIEW_PLANES_H)
+        return false;
+      cv.buf = view + MD_VIEW_BYTES / 2;
+      cv.pitch = (int32_t)vwid;
+      cv.w = (int32_t)vwid;
+      cv.h = (int32_t)vht;
+      dest = cv.buf;
+      dpitch = vwid;
+      if (tilt) {
+        const unsigned ttw = vw[MD_VW_TILEW], tth = vw[MD_VW_TILEH];
+        if (ttw < 1 || ttw > 320 || tth < 1 || tth > 320) return false;
+        tilt_size(ttw, tth, &dw, &dh);
+        if (dw < 2 || dh < 1) return false;
+        dest = view;
+        dpitch = dw;
+        vt.data = view;
+        vt.w = (int32_t)dh;
+        vt.h = (int32_t)dw;
+        vt.ttw = (int32_t)ttw;
+        vt.tth = (int32_t)tth;
+      }
+    }
     *w = vwid;
     *h = vht;
+    *planes = pl;
 
-    frameplace = view;
-    setBytesPerLine(MD_VIEW_PITCH);
-    for (i = 0; i <= (int32_t)vht; i++) ylookup[i] = i * MD_VIEW_PITCH;
-    xdim = (int32_t)vwid;
+    frameplace = dest;
+    setBytesPerLine(dpitch);
+    for (i = 0; i <= (int32_t)dh; i++) ylookup[i] = i * (int32_t)dpitch;
+    xdim = (int32_t)dw;
     r_set_ydim(vw[MD_VW_YDIM]);
-    setview(0, 0, (int32_t)vwid - 1, (int32_t)vht - 1);
+    setview(0, 0, (int32_t)dw - 1, (int32_t)dh - 1);
     setaspect((int32_t)md_get32(vw + MD_VW_RANGE),
               (int32_t)md_get32(vw + MD_VW_YXASPECT));
     visibility = (int32_t)md_get32(vw + MD_VW_VIS);
@@ -431,6 +493,20 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
     st->sprites = (uint16_t)j;
     if (!(vw[MD_VW_FLAGS] & MD_VWF_NOSPRITES)) drawmasks();
     spritesortcnt = 0;
+
+    if (pl) {
+      /* what the TT draws over the view, in its order, then the planes */
+      uint32_t k = 0;
+      if (tilt) memset(cv.buf, 0, (size_t)vwid * vht);
+      while (k < words) {
+        const unsigned type = rec[k] >> 8, n = rec[k] & 0xFFu;
+        if (type == MD_REC_END) break;
+        if (type == MD_REC_ROTATE && r_rotate(&cv, rec + k + 1, tilt ? &vt : NULL))
+          st->rotates++;
+        k += 1 + n;
+      }
+      r_planes(cv.buf, cv.pitch, cv.w, cv.h, view);
+    }
   }
 
   put_bits(seen, gotsector, MD_SEEN_BYTES);

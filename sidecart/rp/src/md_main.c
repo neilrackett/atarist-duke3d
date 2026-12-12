@@ -116,10 +116,11 @@ static void publish_pack(uint16_t state) {
 
 /* Make the view in the window the ready one: its size first, the seq
  * last, as the TT polls the seq and then reads the rest. */
-static void publish_frame(uint16_t seq, unsigned w, unsigned h,
+static void publish_frame(uint16_t seq, unsigned w, unsigned h, bool planes,
                           uint32_t render_us) {
   status_set(MD_ST_VIEW_W, (uint16_t)w);
   status_set(MD_ST_VIEW_H, (uint16_t)h);
+  status_set(MD_ST_VIEW_PLANES, planes ? 1u : 0u);
   status_set(MD_ST_RENDER_US, sat16(render_us));
   status_set(MD_ST_FRAMES, ++s_frames);
   __dmb();
@@ -237,16 +238,19 @@ static void cmd_level(const uint16_t *w, uint32_t n) {
 static void render(uint16_t seq) {
   static unsigned s_vw = MD_VIEW_MAX_W, s_vh = MD_VIEW_MAX_H;
   unsigned vw = 0, vh = 0;
+  bool planes = false;
   r_stats_t st;
   const uint32_t t0 = time_us_32();
-  if (R_RenderFrame(s_frame, s_frame_words, view(), &vw, &vh,
+  if (R_RenderFrame(s_frame, s_frame_words, view(), &vw, &vh, &planes,
                     (uint8_t *)(s_rom_base + MD_SEEN_OFFSET),
                     (uint8_t *)(s_rom_base + MD_GOTPIC_OFFSET), &st)) {
     s_vw = vw;
     s_vh = vh;
   } else {
-    /* still a frame, black, at the last size: the TT waits for one */
+    /* still a frame, black, at the last size: the TT waits for one (a
+       byte a pixel, which a TT that wanted planes doesn't copy) */
     add_error(MD_ERR_BAD_CMD);
+    planes = false;
     vw = s_vw;
     vh = s_vh;
     for (unsigned y = 0; y < vh; y++)
@@ -255,7 +259,7 @@ static void render(uint16_t seq) {
     memset((uint8_t *)(s_rom_base + MD_GOTPIC_OFFSET), 0, MD_GOTPIC_BYTES);
   }
 #ifdef MDFW_VERSION
-  mdfw_app_view(view(), MD_VIEW_PITCH, (int)vw, (int)vh);
+  if (!planes) mdfw_app_view(view(), MD_VIEW_PITCH, (int)vw, (int)vh);
 #endif
   const uint32_t t1 = time_us_32();
   status_set(MD_ST_ROOMS_US, sat16(st.rooms_us));
@@ -264,7 +268,8 @@ static void render(uint16_t seq) {
   status_set(MD_ST_OVERLAY, st.overlay);
   status_set(MD_ST_MISSING, st.missing);
   status_set(MD_ST_OVERFLOWS, st.overflows);
-  publish_frame(seq, vw, vh, t1 - t0);
+  status_set(MD_ST_ROTATES, st.rotates);
+  publish_frame(seq, vw, vh, planes, t1 - t0);
 #if defined(_DEBUG) && (_DEBUG != 0)
   if ((s_frames & 63u) == 0) {
     DPRINTF("frame %u: render %lu us (rooms %lu), sectors %u sprites %u/%u "

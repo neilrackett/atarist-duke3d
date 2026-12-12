@@ -26,6 +26,15 @@
 |
 | void sc_copy_double030(...): the same, for a 68020 or later
 |
+| void sc_copy_planes(const void *src, void *dst, long rows, long bytes,
+|                     long lines)
+|     a planes view, from the cartridge's window to the screen: each row
+|     of bytes (a multiple of 16, the screen's 8-plane groups) read once
+|     and written to lines lines LINE bytes apart, the next row lines
+|     lines on (4 on a TT, whose rows are two lines, for the RP2040's
+|     row two of the screen's; 2 on a Falcon; and half that for an odd
+|     last row). After ataritt-quake's sc_copy_rows.
+|
 | unsigned long sc_cacr_swap(unsigned long keep, unsigned long set)
 |     CACR = (CACR & keep) | set, and the old CACR
 | void sc_cacr_put(unsigned long value)
@@ -195,6 +204,73 @@ SYM(sc_copy_double030):
 	subq.l	#1,%d7
 	bne.s	8b
 9:	movem.l	(%sp)+,%d2-%d7/%a2-%a3
+	rts
+
+| a line of the screen, a TT's or a Falcon's: 320 bytes of 8 planes
+#define LINE	320
+
+| PLANES lines: each row's 32-byte pieces and 16-byte tail to lines
+| lines, LINE bytes apart; then on to the next row
+	.macro	PLANES lines
+1:	move.l	%a6,%d6
+	bra.s	3f
+2:	movem.l	(%a0)+,%d0-%d5/%a3-%a4
+	movem.l	%d0-%d5/%a3-%a4,(%a1)
+	.if	\lines >= 2
+	movem.l	%d0-%d5/%a3-%a4,LINE(%a1)
+	.endif
+	.if	\lines == 4
+	movem.l	%d0-%d5/%a3-%a4,2*LINE(%a1)
+	movem.l	%d0-%d5/%a3-%a4,3*LINE(%a1)
+	.endif
+	lea	32(%a1),%a1
+3:	dbf	%d6,2b
+	cmp.w	#0,%a2
+	beq.s	4f
+	movem.l	(%a0)+,%d0-%d3
+	movem.l	%d0-%d3,(%a1)
+	.if	\lines >= 2
+	movem.l	%d0-%d3,LINE(%a1)
+	.endif
+	.if	\lines == 4
+	movem.l	%d0-%d3,2*LINE(%a1)
+	movem.l	%d0-%d3,3*LINE(%a1)
+	.endif
+	lea	16(%a1),%a1
+4:	add.l	%a5,%a1
+	subq.l	#1,%d7
+	bne.s	1b
+	.endm
+
+	.even
+	.globl	SYM(sc_copy_planes)
+SYM(sc_copy_planes):
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	ARG(0),%a0		| src
+	move.l	ARG(1),%a1		| dst
+	move.l	ARG(2),%d7		| rows
+	ble	9f
+	move.l	ARG(3),%d6		| bytes a row
+	ble	9f
+	move.l	ARG(4),%d0		| lines
+	mulu.w	#LINE,%d0
+	sub.l	%d6,%d0
+	move.l	%d0,%a5			| from a row's end to the next, dst
+	moveq	#16,%d0
+	and.l	%d6,%d0
+	move.l	%d0,%a2			| 16: a tail
+	lsr.l	#5,%d6			| 32-byte pieces
+	move.l	%d6,%a6
+	cmp.l	#4,ARG(4)
+	beq.s	5f
+	cmp.l	#2,ARG(4)
+	beq	6f
+	PLANES	1
+	bra	9f
+5:	PLANES	4
+	bra	9f
+6:	PLANES	2
+9:	movem.l	(%sp)+,%d2-%d7/%a2-%a6
 	rts
 
 	.even

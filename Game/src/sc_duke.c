@@ -39,10 +39,16 @@
 
 #include "duke3d.h"
 #include "engine.h"
+#include "display.h"
 #include "tiles.h"
 #include "halfview.h"
+#include "stdl_bench.h"
 #include "sc_duke.h"
 #include "duke_md_protocol.h"
+#include "console.h"
+#include "names.h"
+#include "stdl/stdl_video.h"
+#include <SDL2/SDL_stdl_c2p.h>
 
 typedef char sc_sector_is_40[sizeof(sectortype) == MD_SECTOR_WORDS * 2 ? 1 : -1];
 typedef char sc_wall_is_32[sizeof(walltype) == MD_WALL_WORDS * 2 ? 1 : -1];
@@ -55,6 +61,8 @@ void sc_copy_double(const void *src, void *dst, long rows, long words,
                     long srcskip, long dstskip, const unsigned short *dbl);
 void sc_copy_double030(const void *src, void *dst, long rows, long words,
                        long srcskip, long dstskip, const unsigned short *dbl);
+void sc_copy_planes(const void *src, void *dst, long rows, long bytes,
+                    long lines);
 unsigned long sc_cacr_swap(unsigned long keep, unsigned long set);
 void sc_cacr_put(unsigned long value);
 
@@ -69,6 +77,10 @@ unsigned long sc_token_salt;
 
 int sc_disabled;
 int sc_sync;
+int sc_chunky;
+
+/* engine.c's */
+extern int32_t xyaspect;
 
 #define STATUS	((volatile unsigned short *)(MD_ROM4_BASE + MD_STATUS_OFFSET))
 #define ROM4B(off)	(*(volatile unsigned char *)(MD_ROM4_BASE + (off)))
@@ -549,11 +561,27 @@ static unsigned short sc_seq, sc_inflight;
 static uint8_t *if_dst;
 static int32_t if_pitch, if_w, if_h;
 static int if_twice;
+static int if_planes;		/* it is planes, for this window: */
+static int32_t if_x1, if_y1, if_x2, if_y2;
+
+/* a planes frame (sc_planes_frame): its window on the screen, then its
+   records being made from sc_frame to the present */
+static int pl_on, pl_open, pl_tilt;
+static int32_t pl_x1, pl_y1, pl_x2, pl_y2;
 
 /* the stats: frames, the wait for the cartridge (in HZ200 ticks), its
    drawing time, the words sent, the most sprites */
 static unsigned long st_frames, st_wait, st_render, st_words, st_sprites;
 static unsigned short st_ovf;
+/* and of those as planes, the rotatesprites sent, the most in a frame and
+   those there was no room for */
+static unsigned long st_planes, st_rotates, st_rtmost, st_rtlost;
+/* and the planes frames tilted, and the small rotatesprites the TT drew */
+static unsigned long st_tilts, st_small;
+/* and the time (stdl_bench_now's ticks) of the planes' copy, the marking
+   and the merging */
+static unsigned long st_tearly, st_tunpack, st_trepack;
+static unsigned long pl_rotates;
 
 static long lv_words;
 static uint16_t lv_part[MD_CMD_MAX_BYTES / 2];
@@ -621,6 +649,45 @@ static long send_level(void)
 	return 0;
 }
 
+/* the screen's planes: 8 on a TT's or a Falcon's 256 colours */
+static int screen_planes(void)
+{
+	STDL_Surface *s = STDL_GetVideoSurface();
+
+	return s ? s->planes : 0;
+}
+
+/* the tiles the TT can draw over the view in play, first and last of each
+   run: the weapons, the HUD of the screen sizes without the status bar,
+   the text, and what the main loop draws */
+static const short overlay[] = {
+	ARROW, ARROW, HEALTHBOX, AMMOBOX, INVENTORYBOX, INVENTORYBOX,
+	SHIELD, SHIELD, LOOGIE, LOOGIE, FIST, FIST,
+	CRACKKNUCKLES, CRACKKNUCKLES + 3, BETAVERSION, BETAVERSION,
+	GROWSPARK, GROWSPARK + 3, KILLSICON, CAMLIGHT,
+	DEVISTATOR, SPACEMASK + 5, SHOTGUN, SHOTGUN + 16,
+	SPINNINGNUKEICON, SPINNINGNUKEICON + 7,
+	STARTALPHANUM, ENDALPHANUM, BIGALPHANUM, BLANK,
+	MINIFONT, MINIFONT + 91
+};
+
+/* the tiles play spawns that cacheit leaves out, first and last of each
+   run, with the frames the game picks itself (animatesprites): scraps,
+   gibs, blood, sparks, shots and their splashes, shells, money, the
+   rotating gun's turns, and the last frames that cacheit's own runs stop
+   short of */
+static const short spawned[] = {
+	SCRAP6, SCRAP5 + 3, JIBS6, OOZ, BLOOD, FIRELASER + 4,
+	BLOODPOOL, BLOODPOOL, SHOTSPARK1, RPG + 6, RAT, RAT + 4,
+	SHELL, SHOTGUNSHELL + 1, TRANSPORTERSTAR, SPIT,
+	TRANSPORTERBEAM, TRANSPORTERBEAM + 5, COOLEXPLOSION1, WATERSPLASH2 + 9,
+	FREEZEBLAST, FREEZEBLAST, SHRINKSPARK, SHRINKSPARK + 3,
+	FORCERIPPLE, FORCERIPPLE + 8, MONEY, MONEY + 2, PAPER, PAPER + 3,
+	LASERLINE, LASERLINE, WATERBUBBLE, WATERBUBBLE + 1,
+	FOOTPRINTS2, FOOTPRINTS4, HEADJIB1, LEGJIB1 + 3, RECON, RECON + 13,
+	ROTATEGUN, ROTATEGUN + 4
+};
+
 static void want_tile(int first, int t)
 {
 	if (t < 0 || t >= MD_MAX_TILES)
@@ -639,6 +706,7 @@ void sc_level(void)
 
 	sc_ready = 0;
 	sc_inflight = 0;
+	pl_on = pl_open = 0;
 	memset(sc_seen, 0, sizeof(sc_seen));
 	if (!sc_present || sc_failed)
 		return;
@@ -689,6 +757,19 @@ void sc_level(void)
 		if (gotpic[i >> 3] & (1 << (i & 7)))
 			want_tile(0, i);
 	memset(gotpic, 0, sizeof(gotpic));
+	/* and what play spawns, which nothing loads ahead */
+	for (i = 0; i < (int)(sizeof(spawned) / sizeof(spawned[0])); i += 2)
+		for (j = spawned[i]; j <= spawned[i + 1]; j++)
+			want_tile(0, j);
+	/* and on a screen of 8 planes, what the TT draws over the view, which
+	   the cartridge draws there (sc_rotate): the weapons, the HUD and the
+	   text. Those are wanted less, so halved first: the view is drawn at
+	   half the screen's size each way, so a half-size tile loses little */
+	if (screen_planes() == 8 && !sc_chunky)
+		for (i = 0; i < (int)(sizeof(overlay) / sizeof(overlay[0])); i += 2)
+			for (j = overlay[i]; j <= overlay[i + 1]; j++)
+				if (j != BOTTOMSTATUSBAR && j != FRAGBAR)
+					want_tile(0, j);
 
 	lv_words = words;
 	Supexec(send_level);
@@ -784,6 +865,10 @@ static void send_wall(int w)
 	}
 }
 
+/* words kept back from the sprites, for a planes frame's rotatesprites */
+static int mk_keep;
+#define RT_KEEP		(60 * (1 + MD_RT_WORDS))
+
 static void make_frame(int32_t x, int32_t y, int32_t z, short ang,
                        int32_t horiz, short sect, int32_t smoothratio,
                        int32_t w, int32_t h)
@@ -841,7 +926,7 @@ static void make_frame(int32_t x, int32_t y, int32_t z, short ang,
 	}
 
 	/* the sprites, as scansector would take them, then animatesprites */
-	n = (REC_WORDS - recn) / (1 + MD_SPRITE_WORDS);
+	n = (REC_WORDS - mk_keep - recn) / (1 + MD_SPRITE_WORDS);
 	if (n > MD_MAX_TSPRITES)
 		n = MD_MAX_TSPRITES;
 	spritesortcnt = 0;
@@ -878,6 +963,22 @@ static uint8_t *fr_dst;
 static int32_t fr_pitch, fr_w, fr_h;
 static int fr_twice; /* doubled across (the half view), or as it is */
 static unsigned short fr_wait_seq;
+/* or planes: fr_rows of the screen's rows, each fr_lines lines, from fr_dst
+   and from fr_also if not NULL */
+static int fr_planes, fr_lines;
+static int32_t fr_rows;
+static uint8_t *fr_also;
+
+/* in supervisor mode, the cache on: the window's planes onto the screen */
+static void copy_planes(const uint8_t *src, uint8_t *dst)
+{
+	const long bytes = fr_w * 2, rows = fr_rows >> 1;
+
+	sc_copy_planes(src, dst, rows, bytes, fr_lines);
+	if (fr_rows & 1)
+		sc_copy_planes(src + rows * bytes, dst + rows * fr_lines * 320L, 1,
+		               bytes, fr_lines >> 1);
+}
 
 /* in supervisor mode: this frame's records, in parts */
 static long send_frame(void)
@@ -928,8 +1029,23 @@ static long collect_frame(void)
 	st_render += STATUS[MD_ST_RENDER_US];
 	st_ovf |= STATUS[MD_ST_OVERFLOWS];
 	st_frames++;
-	if (fr_dst != NULL && STATUS[MD_ST_VIEW_W] == fr_w &&
-	    STATUS[MD_ST_VIEW_H] == fr_h)
+	if (fr_dst != NULL && fr_planes)
+	{
+		if (STATUS[MD_ST_VIEW_PLANES] == 1 && STATUS[MD_ST_VIEW_W] == fr_w &&
+		    STATUS[MD_ST_VIEW_H] == fr_h)
+		{
+			/* the data cache on for the copy, as below */
+			if (sc_cpu >= 20)
+				sc_cacr_put(bus_cacr | CACR_CD);
+			copy_planes(src, fr_dst);
+			if (fr_also != NULL)
+				copy_planes(src, fr_also);
+			if (sc_cpu >= 20)
+				sc_cacr_swap(~CACR_ED, CACR_CD);
+		}
+	}
+	else if (fr_dst != NULL && STATUS[MD_ST_VIEW_PLANES] == 0 &&
+	         STATUS[MD_ST_VIEW_W] == fr_w && STATUS[MD_ST_VIEW_H] == fr_h)
 	{
 		words = fr_w >> 1;
 		/* the data cache on for the copy, emptied first: each of the
@@ -992,6 +1108,7 @@ static int collect(unsigned short seq, uint8_t *dst, int32_t pitch,
                    int32_t w, int32_t h, int twice)
 {
 	fr_wait_seq = seq;
+	fr_planes = 0;
 	fr_twice = twice;
 	fr_dst = dst;
 	fr_pitch = pitch;
@@ -1030,6 +1147,9 @@ static int view_dest(uint8_t **dst, int32_t *pitch, int32_t *w, int32_t *h,
 	return 1;
 }
 
+static int frame_planes(int32_t x, int32_t y, int32_t z, short ang,
+                        int32_t horiz, short sect, int32_t smoothratio);
+
 int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
              short sect, int32_t smoothratio)
 {
@@ -1037,6 +1157,16 @@ int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
 	int32_t pitch, w, h;
 	int i, twice;
 
+	if (pl_on)
+	{
+		pl_on = 0;
+		if (!sc_active())
+			return 0;
+		updatesector(x, y, &sect);
+		if (sect < 0 || sect >= numsectors)
+			return 0;
+		return frame_planes(x, y, z, ang, horiz, sect, smoothratio);
+	}
 	if (!sc_active() || !view_dest(&dst, &pitch, &w, &h, &twice) ||
 	    w < 2 || w > MD_VIEW_MAX_W || h < 1 || h > MD_VIEW_MAX_H)
 		return 0;
@@ -1096,8 +1226,539 @@ int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
 	if_w = w;
 	if_h = h;
 	if_twice = twice;
+	if_planes = 0;
 	if (twice)
 		halfview_filled();
+	return 1;
+}
+
+/*
+ * The view as the screen's planes
+ *
+ * The cartridge draws the view at half the window's size each way, draws
+ * over it what the TT would that is large (the weapon: each of the TT's
+ * rotatesprites over the view, sent as where its tile lands), and turns
+ * it into the screen's 8 planes, each of its pixels a group's two
+ * across; the TT copies each row to two of the screen's (four lines on a
+ * TT, two on a Falcon). So the TT neither draws nor converts the view:
+ * STDL's present leaves the view's box alone (display.c), and converts
+ * only the rest that changed. The window must start and end on whole
+ * groups, as the screen sizes with no border do.
+ *
+ * What is small and solid (the text, the HUD's figures) the TT draws
+ * itself, at the screen's size, where the cartridge's half size would
+ * leave it unreadable: into its own pixels, the groups under it filled
+ * with 255 first (a tile's see-through colour, which nothing drawn
+ * gives), and at the present the pixels it drew go onto the planes, by
+ * STDL's conversion (SDL_stdl_c2p.h) under a mask, not its renderer's,
+ * which would have the other pages owe them. What is small and
+ * see-through (a quote fading, the crosshair) the cartridge draws, as it
+ * needs the view under it.
+ *
+ * The frame is made in sc_frame, its rotatesprites added as the TT draws
+ * the rest, and it goes at the present, once the last frame's planes are
+ * on the page about to be shown.
+ */
+
+/* a rotatesprite of at most this many of the screen's pixels the TT
+   draws itself (+scsmall=N) */
+int32_t sc_small = 2400;
+
+/* display.c: STDL's page on show, or NULL */
+const uint8_t *display_shown_page(void);
+
+/* the planes last put on the screen, and the pages that may owe the
+   view's groups from a frame STDL converted */
+static int pb_on;
+static int32_t pb_x1, pb_y1, pb_x2, pb_y2;
+static int pl_dirty = 2;
+
+/* this frame: the groups of each of the screen's rows the TT drew small
+   into, filled with 255 first, and the rows they are in */
+static uint32_t pl_marked[200];
+static int32_t pl_my1, pl_my2;
+
+/* a page's row 0 of the game's screen: STDL centres it */
+static uint8_t *page_origin(uint8_t *page, const STDL_Surface *scr)
+{
+	return page + (long)((scr->h - ydim) / 2) * scr->stride +
+	       (((scr->w - xdim) / 2) & ~15);
+}
+
+int sc_planes_frame(void)
+{
+	pl_on = 0;
+	if (sc_chunky || !sc_active() || screen_planes() != 8)
+		return 0;
+	if ((ps[myconnectindex].gm & (MODE_MENU | MODE_TYPE)) || ud.show_help ||
+	    ud.overhead_on || ud.camerasprite >= 0 || ud.coords ||
+	    CONSOLE_IsActive())
+		return 0;
+	if ((windowx1 & 15) || ((windowx2 + 1) & 15) || windowx1 < 0 ||
+	    windowx2 >= 320 || windowx2 <= windowx1 || windowy1 < 0 ||
+	    windowy2 < windowy1 || windowy2 >= 200 || xdim != 320 || ydim != 200)
+		return 0;
+	pl_x1 = windowx1;
+	pl_y1 = windowy1;
+	pl_x2 = windowx2;
+	pl_y2 = windowy2;
+	pl_on = 1;
+	return 1;
+}
+
+static int frame_planes(int32_t x, int32_t y, int32_t z, short ang,
+                        int32_t horiz, short sect, int32_t smoothratio)
+{
+	uint16_t *vw = rec + 1;
+	const int32_t w = (pl_x2 - pl_x1 + 1) >> 1, h = (pl_y2 - pl_y1 + 2) >> 1;
+	int32_t tw = 0, th = 0;
+
+	pl_tilt = setviewcnt > 0;
+	if (pl_tilt)
+	{
+		/* setviewtotile's tile, MAXTILES - 2 (displayrooms) */
+		tw = tiles[MAXTILES - 2].dim.width;
+		th = tiles[MAXTILES - 2].dim.height;
+		if (setviewcnt != 1 || tw < 1 || tw > 320 || th < 1 || th > 320)
+			return 0;
+	}
+	mk_keep = RT_KEEP;
+	make_frame(x, y, z, ang, horiz, sect, smoothratio, w, h);
+	mk_keep = 0;
+	recn--;			/* its END, put back at the present */
+	vw[MD_VW_FLAGS] = MD_VWF_PLANES | (pl_tilt ? MD_VWF_TILT : 0);
+	vw[MD_VW_SX1] = pl_x1;
+	vw[MD_VW_SY1] = pl_y1;
+	vw[MD_VW_SX2] = pl_x2;
+	vw[MD_VW_SY2] = pl_y2;
+	vw[MD_VW_TILEW] = tw;
+	vw[MD_VW_TILEH] = th;
+	pl_rotates = 0;
+	pl_my1 = 200;
+	pl_my2 = -1;
+	if (pl_tilt)
+		st_tilts++;
+	pl_open = 1;
+	return 1;
+}
+
+static int collect_planes(unsigned short seq, uint8_t *dst, uint8_t *also,
+                          long stride)
+{
+	fr_wait_seq = seq;
+	fr_planes = 1;
+	fr_dst = dst;
+	fr_also = also;
+	fr_w = (pl_x2 - pl_x1 + 1) >> 1;
+	fr_h = (pl_y2 - pl_y1 + 2) >> 1;
+	fr_rows = pl_y2 - pl_y1 + 1;
+	fr_lines = (int)(stride / 320) * 2;
+	Supexec(collect_frame);
+	fr_planes = 0;
+	if (!fr_ok)
+	{
+		sc_fail("no frame from the cartridge");
+		return 0;
+	}
+	if (automapping)
+	{
+		int i;
+		for (i = 0; i < (numsectors + 7) >> 3; i++)
+			show2dsector[i] |= sc_seen[i];
+	}
+	return 1;
+}
+
+/* frame seq's planes onto the page about to be shown, and onto the one
+   on show while it may owe the view's groups */
+static int planes_onto_page(unsigned short seq)
+{
+	STDL_Surface *scr = STDL_GetVideoSurface();
+	const uint8_t *shown = display_shown_page();
+	uint8_t *dst, *also = NULL;
+
+	dst = page_origin(scr->pixels, scr) + pl_y1 * (long)scr->stride + pl_x1;
+	if (pl_dirty > 0 && shown != NULL && shown != scr->pixels)
+	{
+		also = page_origin((uint8_t *)shown, scr) +
+		       pl_y1 * (long)scr->stride + pl_x1;
+		pl_dirty--;
+	}
+	return collect_planes(seq, dst, also, scr->stride);
+}
+
+/* the groups under the box filled with 255 for the TT to draw into,
+   where they haven't been this frame */
+static void mark(int32_t x1, int32_t y1, int32_t x2, int32_t y2)
+{
+	const uint32_t want = (uint32_t)(((2UL << (x2 >> 4)) - 1) &
+	                                 ~((1UL << (x1 >> 4)) - 1));
+	int32_t y, g;
+
+	if (y1 < pl_my1)
+		pl_my1 = y1;
+	if (y2 > pl_my2)
+		pl_my2 = y2;
+	for (y = y1; y <= y2; y++)
+	{
+		uint32_t m = want & ~pl_marked[y];
+		uint32_t *d = (uint32_t *)(frameplace + ylookup[y]);
+
+		pl_marked[y] |= m;
+		for (g = 0; m; g++, m >>= 1)
+			if (m & 1)
+				d[g * 4] = d[g * 4 + 1] = d[g * 4 + 2] = d[g * 4 + 3] =
+					0xFFFFFFFFUL;
+	}
+}
+
+/* what the TT drew into the marked groups onto the page's planes, under
+   the mask of its pixels not 255; none marked after */
+static void merge(void)
+{
+	STDL_Surface *scr = STDL_GetVideoSurface();
+	uint8_t *page = page_origin(scr->pixels, scr);
+	const long two = scr->stride == 640 ? 320 : 0;
+	static uint16_t conv[20 * 8];
+	int32_t y, g, e, k, p;
+
+	for (y = pl_my1; y <= pl_my2; y++)
+	{
+		uint32_t m = pl_marked[y];
+		const uint8_t *row = frameplace + ylookup[y];
+
+		pl_marked[y] = 0;
+		for (g = 0; m; )
+		{
+			if (!(m & 1))
+			{
+				m >>= 1;
+				g++;
+				continue;
+			}
+			for (e = g; m & 1; m >>= 1)
+				e++;
+			/* the run's groups converted, then each merged */
+			STDL_SDL2_ConvertBox(row + g * 16, xdim, (uint8_t *)conv, 320,
+			                     e - g, 1, 0, 0);
+			for (k = g; k < e; k++)
+			{
+				const uint8_t *c = row + k * 16;
+				const uint16_t *cv = conv + (k - g) * 8;
+				uint16_t *d = (uint16_t *)(page + y * (long)scr->stride +
+				                           k * 16);
+				uint16_t mask = 0;
+				for (p = 0; p < 16; p++)
+					mask = (uint16_t)((mask << 1) | (c[p] != 255));
+				if (!mask)
+					continue;
+				for (p = 0; p < 8; p++)
+					d[p] = (uint16_t)((d[p] & ~mask) | (cv[p] & mask));
+				if (two)
+				{
+					uint16_t *d2 = (uint16_t *)((uint8_t *)d + two);
+					for (p = 0; p < 8; p++)
+						d2[p] = d[p];
+				}
+			}
+			g = e;
+		}
+	}
+	pl_my1 = 200;
+	pl_my2 = -1;
+}
+
+/* a tile at its own size and the right way up (x0, y0 its top left, 16.16)
+   into the TT's pixels, as dorotatesprite draws it: screen pixel (X, Y)
+   is texel (((X << 16) + 65535 - x0) >> 16, the same for Y), columns from
+   x0's and rows from y0's, in the clip */
+static void draw_small(int32_t x0, int32_t y0, short picnum, int32_t w,
+                       int32_t h, int8_t dashade, uint8_t dapalnum,
+                       uint8_t dastat, int32_t cx1, int32_t cy1, int32_t cx2,
+                       int32_t cy2)
+{
+	const uint8_t *tile, *pal;
+	int32_t X1 = x0 >> 16, X2 = (x0 + (w << 16)) >> 16;
+	int32_t Y1 = y0 >> 16, Y2 = (y0 + (h << 16)) >> 16;
+	const int32_t pitch = ylookup[1];
+	int32_t X, Y, sh = dashade;
+
+	if (X1 < cx1) X1 = cx1;
+	if (X2 > cx2 + 1) X2 = cx2 + 1;
+	if (Y1 < cy1) Y1 = cy1;
+	if (Y2 > cy2 + 1) Y2 = cy2 + 1;
+	if (X1 >= X2 || Y1 >= Y2)
+		return;
+	TILE_MakeAvailable(picnum);
+	setgotpic(picnum);
+	tile = tiles[picnum].data;
+	if (sh < 0)
+		sh = 0;
+	if (sh > numpalookups - 1)
+		sh = numpalookups - 1;
+	pal = palookup[dapalnum] + (sh << 8);
+	for (X = X1; X < X2; X++)
+	{
+		const uint8_t *col = tile + (((X << 16) + 65535 - x0) >> 16) * h;
+		uint8_t *d = frameplace + ylookup[Y1] + X;
+		int32_t v = ((Y1 << 16) + 65535 - y0) >> 16;
+		if (dastat & 4)
+		{
+			for (Y = Y1; Y < Y2; Y++, v++, d += pitch)
+			{
+				const uint8_t c = col[h - 1 - v];
+				if (c != 255 || (dastat & 64))
+					*d = pal[c];
+			}
+		}
+		else
+		{
+			const uint8_t *cp = col + v;
+			for (Y = Y1; Y < Y2; Y++, d += pitch)
+			{
+				const uint8_t c = *cp++;
+				if (c != 255 || (dastat & 64))
+					*d = pal[c];
+			}
+		}
+	}
+}
+
+int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
+              int8_t dashade, uint8_t dapalnum, uint8_t dastat, int32_t cx1,
+              int32_t cy1, int32_t cx2, int32_t cy2)
+{
+	int32_t w, h, xoff, yoff, cosang, sinang, x, xv, yv, xv2, yv2, x0, y0;
+	int32_t px[4], py[4], bx1, by1, bx2, by2, i;
+	uint16_t *r;
+	int viewtile;
+
+	if (!pl_open)
+		return 0;
+	viewtile = pl_tilt && picnum == MAXTILES - 2;
+
+	/* where the tile lands, as dorotatesprite (engine.c) has it */
+	w = tiles[picnum].dim.width;
+	h = tiles[picnum].dim.height;
+	if (dastat & 16)
+		xoff = yoff = 0;
+	else
+	{
+		xoff = (int32_t)((int8_t)((tiles[picnum].animFlags >> 8) & 255)) +
+		       (w >> 1);
+		yoff = (int32_t)((int8_t)((tiles[picnum].animFlags >> 16) & 255)) +
+		       (h >> 1);
+	}
+	if (dastat & 4)
+		yoff = h - yoff;
+	cosang = sintable[(a + 512) & 2047];
+	sinang = sintable[a & 2047];
+	if (dastat & 2)
+	{
+		if ((dastat & 8) == 0)
+		{
+			x = xdimenscale;
+			sx = ((cx1 + cx2 + 2) << 15) + scale(sx - (320 << 15), xdimen, 320);
+			sy = ((cy1 + cy2 + 2) << 15) + mulscale16(sy - (200 << 15), x);
+		}
+		else
+		{
+			x = scale(xdim, yxaspect, 320);
+			sx = (xdim << 15) + 32768 + scale(sx - (320 << 15), xdim, 320);
+			sy = (ydim << 15) + 32768 + mulscale16(sy - (200 << 15), x);
+		}
+		z = mulscale16(z, x);
+	}
+	xv = mulscale14(cosang, z);
+	yv = mulscale14(sinang, z);
+	if ((dastat & 2) || (dastat & 8) == 0)
+	{
+		xv2 = mulscale16(xv, xyaspect);
+		yv2 = mulscale16(yv, xyaspect);
+	}
+	else
+	{
+		xv2 = xv;
+		yv2 = yv;
+	}
+	/* texel (u, v) at (x0 + u xv2 - v yv2, y0 + u yv + v xv) */
+	x0 = sx - (xv2 * xoff - yv2 * yoff);
+	y0 = sy - (yv * xoff + xv * yoff);
+
+	/* its box, cut to its clip */
+	px[0] = x0;
+	py[0] = y0;
+	px[1] = x0 + xv2 * w;
+	py[1] = y0 + yv * w;
+	px[3] = x0 - yv2 * h;
+	py[3] = y0 + xv * h;
+	px[2] = px[1] + px[3] - x0;
+	py[2] = py[1] + py[3] - y0;
+	bx1 = bx2 = px[0];
+	by1 = by2 = py[0];
+	for (i = 1; i < 4; i++)
+	{
+		if (px[i] < bx1) bx1 = px[i];
+		if (px[i] > bx2) bx2 = px[i];
+		if (py[i] < by1) by1 = py[i];
+		if (py[i] > by2) by2 = py[i];
+	}
+	bx1 >>= 16;
+	by1 >>= 16;
+	bx2 >>= 16;
+	by2 >>= 16;
+	if (bx1 < cx1) bx1 = cx1;
+	if (by1 < cy1) by1 = cy1;
+	if (bx2 > cx2) bx2 = cx2;
+	if (by2 > cy2) by2 = cy2;
+	if (bx1 > bx2 || by1 > by2 || bx2 < pl_x1 || bx1 > pl_x2 ||
+	    by2 < pl_y1 || by1 > pl_y2)
+		return viewtile;	/* not over the view: the TT's */
+
+	if (!viewtile && !(dastat & 1) && setviewcnt == 0 &&
+	    (bx2 - bx1 + 1) * (by2 - by1 + 1) <= sc_small)
+	{
+		/* small and solid: the TT's, into groups of 255 */
+		uint32_t t = stdl_bench_now();
+		mark(bx1 > pl_x1 ? bx1 : pl_x1, by1 > pl_y1 ? by1 : pl_y1,
+		     bx2 < pl_x2 ? bx2 : pl_x2, by2 < pl_y2 ? by2 : pl_y2);
+		st_tunpack += stdl_bench_now() - t;
+		st_small++;
+		/* at the tile's own size, the right way up and all on the view,
+		   as text is: drawn here, as dorotatesprite would, without its
+		   columns' set-up */
+		if (xv2 == 65536 && xv == 65536 && yv == 0 && yv2 == 0 &&
+		    z == 65536 && yxaspect == 65536 && bx1 >= pl_x1 &&
+		    bx2 <= pl_x2 && by1 >= pl_y1 && by2 <= pl_y2)
+		{
+			draw_small(x0, y0, picnum, w, h, dashade, dapalnum, dastat, cx1,
+			           cy1, cx2, cy2);
+			return 1;
+		}
+		return 0;
+	}
+
+	if (recn + 1 + MD_RT_WORDS > REC_WORDS - 1)
+	{
+		st_rtlost++;
+		return viewtile;	/* no room: lost under the view */
+	}
+	r = rec + recn;
+	*r++ = (MD_REC_ROTATE << 8) | MD_RT_WORDS;
+	md_put32(r + MD_RT_X0, x0);
+	md_put32(r + MD_RT_Y0, y0);
+	md_put32(r + MD_RT_UX, xv2);
+	md_put32(r + MD_RT_UY, yv);
+	md_put32(r + MD_RT_VX, -yv2);
+	md_put32(r + MD_RT_VY, xv);
+	r[MD_RT_PIC] = picnum;
+	r[MD_RT_SHADE] = (uint16_t)((uint8_t)dashade | (dapalnum << 8));
+	r[MD_RT_STAT] = dastat | (viewtile ? MD_RTF_VIEWTILE : 0);
+	r[MD_RT_CX1] = cx1 > pl_x1 ? cx1 : pl_x1;
+	r[MD_RT_CY1] = cy1 > pl_y1 ? cy1 : pl_y1;
+	r[MD_RT_CX2] = cx2 < pl_x2 ? cx2 : pl_x2;
+	r[MD_RT_CY2] = cy2 < pl_y2 ? cy2 : pl_y2;
+	recn += 1 + MD_RT_WORDS;
+	pl_rotates++;
+
+	/* all of it on the view: none of it the TT's */
+	return viewtile || (bx1 >= pl_x1 && bx2 <= pl_x2 && by1 >= pl_y1 &&
+	                    by2 <= pl_y2);
+}
+
+static int send(void)
+{
+	Supexec(send_frame);
+	if (!fr_ok)
+	{
+		sc_fail("no answer to FRAME");
+		return 0;
+	}
+	return 1;
+}
+
+int sc_present_planes(int *fresh)
+{
+	STDL_Surface *scr = STDL_GetVideoSurface();
+	int32_t x1, y1, x2, y2;
+	int pl = pl_open;
+
+	pl_open = 0;
+	pl_on = 0;
+	if (pl && (scr == NULL || scr->planes != 8 ||
+	           (scr->stride != 320 && scr->stride != 640)))
+		pl = 0;		/* not the screen sc_planes_frame saw */
+
+	/* the view's box this frame; the planes last put on the screen that
+	   it doesn't cover STDL is to convert again, as its copy of the
+	   screen there is what it had before them */
+	if (pl)
+	{
+		x1 = pl_x1, y1 = pl_y1, x2 = pl_x2, y2 = pl_y2;
+	}
+	else
+	{
+		x1 = windowx1 & ~15, y1 = windowy1;
+		x2 = ((windowx2 + 16) & ~15) - 1, y2 = windowy2;
+	}
+	*fresh = pb_on && (pb_x1 < x1 || pb_y1 < y1 || pb_x2 > x2 || pb_y2 > y2);
+	if (!pl)
+	{
+		pb_on = 0;
+		pl_dirty = 2;
+		return 0;
+	}
+	/* a box of its own: the pages may owe groups in it that STDL drew */
+	if (!pb_on || pb_x1 != x1 || pb_y1 != y1 || pb_x2 != x2 || pb_y2 != y2)
+		pl_dirty = 2;
+	pb_on = 1;
+	pb_x1 = x1, pb_y1 = y1, pb_x2 = x2, pb_y2 = y2;
+
+	rec[recn++] = MD_REC_END << 8;
+	st_planes++;
+	st_rotates += pl_rotates;
+	if (pl_rotates > st_rtmost)
+		st_rtmost = pl_rotates;
+
+	if (sc_inflight && !sc_sync && if_planes && if_x1 == pl_x1 &&
+	    if_y1 == pl_y1 && if_x2 == pl_x2 && if_y2 == pl_y2)
+	{
+		/* the last frame onto the screen, then this one sent */
+		uint32_t t = stdl_bench_now();
+		if (!planes_onto_page(sc_inflight))
+			return 0;
+		st_tearly += stdl_bench_now() - t;
+		if (!send())
+			return 0;
+		sc_inflight = sc_seq;
+	}
+	else
+	{
+		/* the first, or the view moved: this one drawn and waited for */
+		if (sc_inflight && !collect(sc_inflight, NULL, 0, 0, 0, 0))
+			return 0;
+		if (!send())
+			return 0;
+		sc_inflight = 0;
+		if (!planes_onto_page(sc_seq))
+			return 0;
+		if (!sc_sync)
+		{
+			/* and again, to have one in flight from now on */
+			if (!send())
+				return 0;
+			sc_inflight = sc_seq;
+		}
+	}
+	/* the TT's small drawing over them */
+	{
+		uint32_t t = stdl_bench_now();
+		merge();
+		st_trepack += stdl_bench_now() - t;
+	}
+	if_dst = NULL;
+	if_planes = 1;
+	if_x1 = pl_x1, if_y1 = pl_y1, if_x2 = pl_x2, if_y2 = pl_y2;
 	return 1;
 }
 
@@ -1119,11 +1780,18 @@ void sc_stats(char *buf, int size)
 	snprintf(buf, size,
 	         "%s\nSidecarT: %lu frames, waited %lu ms a frame, drew in %lu us, "
 	         "%lu words sent, most sprites %lu, ran out of %04x; the TT drew "
-	         "%lu for a camera, %lu tilted, %lu others",
+	         "%lu for a camera, %lu tilted, %lu others; %lu as planes (%lu "
+	         "tilted), %lu rotatesprites a frame (most %lu, %lu without "
+	         "room), the TT drew %lu small; a frame %lu us copying planes, "
+	         "%lu marking, %lu merging",
 	         sc_said, st_frames, st_wait * 5 / st_frames,
 	         st_render / st_frames, st_words / st_frames, st_sprites, st_ovf,
 	         st_missed[SC_MISS_CAMERA], st_missed[SC_MISS_TILT],
-	         st_missed[SC_MISS_VIEW]);
+	         st_missed[SC_MISS_VIEW], st_planes, st_tilts,
+	         st_planes ? st_rotates / st_planes : 0, st_rtmost, st_rtlost,
+	         st_small, st_planes ? st_tearly * 26 / st_planes : 0,
+	         st_planes ? st_tunpack * 26 / st_planes : 0,
+	         st_planes ? st_trepack * 26 / st_planes : 0);
 }
 
 #endif /* SIDECART */

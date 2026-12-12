@@ -3258,7 +3258,7 @@ void displayrooms(short snum,int32_t smoothratio)
     int halfdetail = 0;
 #endif
 #ifdef SIDECART
-    int sc_drawn, sc_tilt = 0;
+    int sc_drawn, sc_tilt = 0, sc_pl = 0;
 #endif
     /* the tilted view's tile at half the size (1) or whole (0) */
     int tiltshift = 1-ud.detail;
@@ -3318,6 +3318,11 @@ void displayrooms(short snum,int32_t smoothratio)
 			//printf("2: %d %d\n", oyrepeat,yxaspect);
         }
 
+#ifdef SIDECART
+        /* the cartridge's planes: the TT sets up no view of its own,
+           unless the view tilts (sc_duke.c) */
+        sc_pl = !screencapt && sc_planes_frame();
+#endif
         if(screencapt)
         {
             tiles[MAXTILES-1].lock = 254;
@@ -3326,6 +3331,10 @@ void displayrooms(short snum,int32_t smoothratio)
             
             setviewtotile(MAXTILES-1,100L,160L);
         }
+#ifdef SIDECART
+        else if (sc_pl && !( ud.screen_tilting && p->rotscrnang ))
+            ;
+#endif
 #ifdef PORT_STDL
         /* low detail: the view half as wide, doubled out (halfview.c) */
         else if( ( ud.detail==0
@@ -3432,7 +3441,7 @@ void displayrooms(short snum,int32_t smoothratio)
 
 #ifdef SIDECART
         /* the cartridge draws the view: no mirrors, no SE40 rooms */
-        if ((halfdetail || sc_tilt) && sc_active())
+        if ((halfdetail || sc_tilt || sc_pl) && sc_active())
             gotpic[MIRROR>>3] &= ~(1<<(MIRROR&7));
         else
 #endif
@@ -3469,7 +3478,7 @@ void displayrooms(short snum,int32_t smoothratio)
         }
 
 #ifdef SIDECART
-        sc_drawn = (halfdetail || sc_tilt) &&
+        sc_drawn = (halfdetail || sc_tilt || sc_pl) &&
                    sc_frame(cposx,cposy,cposz,cang,choriz,sect,smoothratio);
         if (!sc_drawn && sc_active())
             sc_missed(sc_tilt ? SC_MISS_TILT : SC_MISS_VIEW);
@@ -3490,6 +3499,10 @@ void displayrooms(short snum,int32_t smoothratio)
 #ifdef PORT_STDL
         else if (halfdetail)
             setviewhalfback();
+#endif
+#ifdef SIDECART
+        else if (sc_pl && !sc_tilt)
+            ;
 #endif
         else if( ( ud.screen_tilting && p->rotscrnang) || ud.detail==0 )
         {
@@ -8253,6 +8266,10 @@ static void port_options(int *argc, char **argv)
 			sc_disabled = 1;
 		else if (strcmp(a, "+scsync") == 0)
 			sc_sync = 1;
+		else if (strcmp(a, "+scchunky") == 0)
+			sc_chunky = 1;
+		else if (strncmp(a, "+scsmall=", 9) == 0)
+			sc_small = atoi(a + 9);
 #endif
 	}
 	*argc = j;

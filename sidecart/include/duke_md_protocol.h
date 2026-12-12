@@ -45,7 +45,7 @@
 #include <stdint.h>
 #endif
 
-#define MD_PROTOCOL_VERSION 1
+#define MD_PROTOCOL_VERSION 2
 
 /* ------------------------------------------------------------------ */
 /* ROM4 window ($FA0000), byte offsets                                  */
@@ -63,13 +63,23 @@
 /* The view, a byte a pixel: MD_ST_VIEW_H rows of MD_ST_VIEW_W pixels, each
  * row MD_VIEW_PITCH bytes on from the last. While the MD draws a frame it
  * changes, so the TT reads it only once MD_ST_READY_SEQ says the frame is
- * there, and sends the next frame only once it has copied this one. */
+ * there, and sends the next frame only once it has copied this one.
+ *
+ * Or, for a frame with MD_VWF_PLANES, the screen's own eight planes:
+ * MD_ST_VIEW_H rows of MD_ST_VIEW_W / 8 groups, one after another, a
+ * group the 16 pixels of the screen that 8 of the view's stand for (each
+ * pixel two of the screen's across and two down), as eight words, plane
+ * 0 first, the leftmost pixel in each word's top bit. The TT copies them
+ * to its screen as they are. At most MD_VIEW_PLANES_H rows: half of
+ * MD_VIEW_BYTES is the drawing's, below. */
 #define MD_VIEW_MAX_W 160 /* each pixel two of the screen's across */
 #define MD_VIEW_MAX_H 200
 #define MD_VIEW_PITCH MD_VIEW_MAX_W
 #define MD_VIEW_OFFSET 0x0480
 #define MD_VIEW_BYTES (MD_VIEW_PITCH * MD_VIEW_MAX_H) /* 32,000 */
 #define MD_VIEW_END (MD_VIEW_OFFSET + MD_VIEW_BYTES)  /* $8180 */
+#define MD_VIEW_PLANES_H 100 /* a planes frame's rows, at most */
+#define MD_VIEW_GROUP_BYTES 16 /* a group: 8 planes, a word each */
 
 /* The frame's sectors drawn, a bit each (MD_MAX_SECTORS), as the engine's
  * gotsector: the TT takes the sprites of these and their neighbours for the
@@ -141,6 +151,8 @@
 #define MD_ST_COPY_DONE 37 /* 2 words: its bytes on the card so far    */
 #define MD_ST_HALVED 39    /* tiles the pack has at half size          */
 #define MD_ST_DROPPED 40   /* tiles the pack left out                  */
+#define MD_ST_VIEW_PLANES 41 /* 1: the ready view is planes             */
+#define MD_ST_ROTATES 42   /* the last frame's rotatesprites drawn     */
 
 #define MD_STATUS_MAGIC 0x4D44 /* 'MD' */
 
@@ -273,7 +285,9 @@
 #define MD_REC_WALL 0x03   /* the wall's number, then MD_WALL_WORDS     */
 #define MD_REC_SPRITE 0x04 /* a tsprite: MD_SPRITE_WORDS, as animatesprites
                               left it, its owner the sprite's number    */
-#define MD_REC_ROTATE 0x05 /* reserved: a rotatesprite over the view     */
+#define MD_REC_ROTATE 0x05 /* a rotatesprite over the view: MD_RT_* words,
+                              in the order the TT drew them; with
+                              MD_VWF_PLANES only                         */
 
 #define MD_SECTOR_WORDS 20 /* sectortype, 40 bytes                      */
 #define MD_WALL_WORDS 16   /* walltype, 32 bytes                         */
@@ -299,9 +313,49 @@
 #define MD_VW_PSKYBITS 27  /* pskybits now                              */
 #define MD_VW_YDIM 28      /* the TT's screen's rows: horizlookup's     */
 #define MD_VW_PARALLAX 29  /* parallaxtype now                          */
-#define MD_VW_WORDS 30
+/* With MD_VWF_PLANES: the view's window on the TT's 320 x 200 screen, its
+   first and last pixel each way (windowx1, windowy1, windowx2, windowy2),
+   the first x and the last + 1 multiples of 16; W is half its width, H
+   half its height, rounded up. */
+#define MD_VW_SX1 30
+#define MD_VW_SY1 31
+#define MD_VW_SX2 32
+#define MD_VW_SY2 33
+/* With MD_VWF_TILT too: the TT's tile for the tilted view (setviewtotile's
+   xsiz and ysiz, its tile's width and height), which drawrooms draws into
+   at W = ysiz by H = xsiz, a row of the drawing a column of the tile. The
+   MD draws it smaller if it must (R_TILT_BYTES), and puts it on the view
+   with the frame's MD_RTF_VIEWTILE rotatesprite. */
+#define MD_VW_TILEW 34
+#define MD_VW_TILEH 35
+#define MD_VW_WORDS 36
 
 #define MD_VWF_NOSPRITES 0x0001 /* draw no sprites (a test)            */
+#define MD_VWF_PLANES 0x0002    /* the view as the screen's planes, the
+                                   frame's rotatesprites over it        */
+#define MD_VWF_TILT 0x0004      /* the view drawn into a tile, turned onto
+                                   the screen by a rotatesprite          */
+
+/* MD_REC_ROTATE: a rotatesprite, worked out on the TT as far as where its
+   tile lands on the screen (the 320 x 200 screen's pixels, 16.16): texel
+   (u, v) of the tile, column u and row v, at (X0 + u UX + v VX,
+   Y0 + u UY + v VY). 2 words each, low first. */
+#define MD_RT_X0 0
+#define MD_RT_Y0 2
+#define MD_RT_UX 4
+#define MD_RT_UY 6
+#define MD_RT_VX 8
+#define MD_RT_VY 10
+#define MD_RT_PIC 12      /* the tile, animated already                */
+#define MD_RT_SHADE 13    /* shade (signed) in the low byte, pal high   */
+#define MD_RT_STAT 14     /* rotatesprite's dastat, and MD_RTF_*        */
+#define MD_RT_CX1 15      /* its clip, inclusive, on the screen         */
+#define MD_RT_CY1 16
+#define MD_RT_CX2 17
+#define MD_RT_CY2 18
+#define MD_RT_WORDS 19
+
+#define MD_RTF_VIEWTILE 0x0100 /* the tile is the tilted view's        */
 
 /* ------------------------------------------------------------------ */
 /* Limits                                                               */

@@ -22,6 +22,7 @@
 #include <string.h>
 #include <SDL2/SDL.h>
 #include <SDL2/SDL_stdl.h>
+#include "stdl/stdl_video.h"
 #include <SDL2/SDL_stdl_bench.h>
 #include "stdl_bench.h"
 
@@ -60,8 +61,37 @@ static void dump_frame(void)
 	f = fopen("FRAME.RAW", "wb");
 	if (f != NULL)
 	{
-		for (y = 0; y < td_h; y++)
-			fwrite(td_pixels + y * td_pitch, 1, td_w, f);
+		/* the page shown, its planes back to pixels, where there is one of
+		   8 planes: the cartridge's planes are on it and not in td_pixels */
+		const STDL_Surface *scr = STDL_GetVideoSurface();
+		const Uint8 *page = NULL;
+		uint8_t *row = malloc(td_w);
+
+		STDL_SDL2_GetShownPage(td_renderer, &page, NULL);
+		if (page != NULL && scr != NULL && scr->planes == 8 && row != NULL)
+		{
+			page += (long)((scr->h - td_h) / 2) * scr->stride +
+			        (((scr->w - td_w) / 2) & ~15);
+			for (y = 0; y < td_h; y++)
+			{
+				const Uint8 *l = page + (long)y * scr->stride;
+				int x, p;
+				for (x = 0; x < td_w; x++)
+				{
+					const Uint8 *g = l + (x >> 4) * 16;
+					const int bit = 15 - (x & 15);
+					uint8_t v = 0;
+					for (p = 0; p < 8; p++)
+						v |= ((((g[2 * p] << 8) | g[2 * p + 1]) >> bit) & 1) << p;
+					row[x] = v;
+				}
+				fwrite(row, 1, td_w, f);
+			}
+		}
+		else
+			for (y = 0; y < td_h; y++)
+				fwrite(td_pixels + y * td_pitch, 1, td_w, f);
+		free(row);
 		fclose(f);
 	}
 	c = STDL_SDL2_GetRegisterColours(td_renderer);

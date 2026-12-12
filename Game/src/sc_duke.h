@@ -30,8 +30,39 @@ void sc_level(void);
 /* premap.c: the tiles the level can show into gotpic, cached or not. */
 void sc_mark_tiles(void);
 
+/* +scchunky: the view a byte a pixel, which the TT converts to its
+   screen's planes, as before the cartridge sent them */
+extern int sc_chunky;
+/* +scsmall=N: what the TT draws over the cartridge's planes itself, at
+   the screen's size, where the cartridge's half size would leave text
+   unreadable: a solid rotatesprite of at most N of the screen's pixels
+   (2400; 0 for none) */
+extern int32_t sc_small;
+
 /* The cartridge draws this level's view. */
 int sc_active(void);
+
+/* displayrooms, before it sets the view up: 1 if this frame's view goes
+   onto the screen as the cartridge's planes, with what the TT draws over
+   it (sc_rotate). The TT then draws nothing of the view, nor sets up the
+   half view; a tilted view's tile is set up, and sc_frame sends its size.
+   The frame goes to the cartridge at the present (sc_present_planes). */
+int sc_planes_frame(void);
+
+/* engine.c's rotatesprite, its tile animated already: in a planes frame,
+   what it draws over the view goes to the cartridge, which draws it; 1 if
+   that is all of it, and the TT is to draw none. */
+int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
+              int8_t dashade, uint8_t dapalnum, uint8_t dastat, int32_t cx1,
+              int32_t cy1, int32_t cx2, int32_t cy2);
+
+/* display.c, before the present: for a planes frame, the last frame's
+   planes onto the screen's page about to be shown, with what the TT drew
+   small over the view, then this frame sent to the cartridge. 1 if the
+   view's box is the cartridge's, which is then not to be copied; *fresh
+   1 if the rest is to be converted whole, not compared (the planes were
+   there before). */
+int sc_present_planes(int *fresh);
 
 /* In place of drawrooms, animatesprites and drawmasks, inside the half
    view (halfview.c) or the tile of a tilted view (setviewtotile, at most

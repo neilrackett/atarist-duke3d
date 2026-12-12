@@ -8062,6 +8062,13 @@ void flushperms(void)
 
 // Render a sprite on screen. This is used by the Engine but also the Game module
 // when drawing the HUD or the Weapon held by the player !!!
+#ifdef SIDECART
+/* Game/src/sc_duke.c */
+int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
+              int8_t dashade, uint8_t dapalnum, uint8_t dastat, int32_t cx1,
+              int32_t cy1, int32_t cx2, int32_t cy2);
+#endif
+
 void rotatesprite(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
                   int8_t dashade, uint8_t  dapalnum, uint8_t  dastat,
                   int32_t cx1, int32_t cy1, int32_t cx2, int32_t cy2)
@@ -8082,6 +8089,12 @@ void rotatesprite(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
     //Does the tile has negative dimensions ?
     if ((tiles[picnum].dim.width <= 0) || (tiles[picnum].dim.height <= 0))
         return;
+
+#ifdef SIDECART
+    /* over the cartridge's planes: the cartridge draws it there */
+    if (sc_rotate(sx,sy,z,a,picnum,dashade,dapalnum,dastat,cx1,cy1,cx2,cy2))
+        return;
+#endif
 
     if (((dastat&128) == 0) || (numpages < 2) || (beforedrawrooms != 0))
         dorotatesprite(sx,sy,z,a,picnum,dashade,dapalnum,dastat,cx1,cy1,cx2,cy2);
