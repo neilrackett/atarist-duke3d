@@ -99,6 +99,15 @@ GAME_SRCS = \
 # with EXTRA_CFLAGS=-DDRAW_C, for comparison).
 ASM_SRCS = Engine/src/draw_030.S
 
+# The Duke3D Accelerator's side (sidecart/): the view drawn by a SidecarT
+# when one is there. SIDECART=0 leaves it out.
+SIDECART ?= 1
+ifeq ($(SIDECART),1)
+GAME_SRCS += Game/src/sc_duke.c
+ASM_SRCS  += Game/src/sc_cart.S
+CFLAGS    += -DSIDECART -Isidecart/include
+endif
+
 SRCS = $(ENGINE_SRCS) $(GAME_SRCS)
 OBJS = $(SRCS:%.c=$(OBJDIR)/%.o) $(ASM_SRCS:%.S=$(OBJDIR)/%.o)
 

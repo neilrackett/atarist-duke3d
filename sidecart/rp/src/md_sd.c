@@ -1,0 +1,518 @@
+/*
+ * Copyright (C) 2026 Neil Rackett
+ * SPDX-License-Identifier: GPL-3.0-or-later
+ *
+ * File: md_sd.c
+ * Description: The SD card (see md_sd.h), after the ROTT Accelerator's
+ *              copy of the ST's WAD: the TT's DUKE3D.GRP in /duke3d,
+ *              copied from the TT the first time (GRP_WRITE), the map the
+ *              TT sends with each level (MAP), and each pack made from
+ *              them in /duke3d/cache, by its id, so that a level is made
+ *              once. Platform-free: FatFs on the Pico, EmuMD's on a host.
+ *
+ * RAM is short, so the files are opened on the heap, which the app's
+ * settings leave after boot (emul.c), and closed after each command; the
+ * buffers are in the window, free while no frame is drawn.
+ */
+
+#include "md_sd.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#include "debug.h"
+#include "ff.h"
+#include "md_main.h"
+#include "md_pack.h"
+#include "duke_md_protocol.h"
+
+#define FOLDER "/duke3d"
+#define CACHE FOLDER "/cache"
+#define COPY_TMP FOLDER "/COPY.TMP"
+#define SAVE_TMP CACHE "/SAVING.TMP"
+#define STAMP CACHE "/STAMP.TXT"
+#define MAP_TMP CACHE "/MAP.TMP"
+
+/* The window after a LEVEL's request. */
+#define SCRATCH_BYTES (16u * 1024u)
+
+/* The GRP: one "pak", as the Quake firmware's were. */
+#define MD_MAX_PAKS 1
+typedef struct {
+  char name[MD_HELLO_NAME_WORDS * 2 + 1]; /* "DUKE3D.GRP" */
+  uint32_t files;
+  bool ok;
+  uint32_t size, dirofs, dirsum;
+} pak_t;
+
+/* A pak open for reading, with its cluster map (FatFs fast seek), so a
+ * seek reads no FAT: room for 32 fragments (a copied file is usually
+ * one); a pak in more is read without it. */
+typedef struct {
+  FIL f;
+#if defined(CREATE_LINKMAP)
+  DWORD clmt[66];
+#endif
+} pakfile_t;
+
+static bool s_sd;
+static pak_t s_paks[MD_MAX_PAKS];
+static unsigned s_numpaks;
+static pakfile_t *s_open; /* the pak last read, on the heap */
+static unsigned s_open_pak;
+static FIL *s_copy;
+static uint32_t s_copy_done;
+static unsigned s_copy_pak;
+static uint32_t s_stamp; /* the cache's stamp, once checked; 0 before */
+static FIL *s_map;       /* MAP's file, while it comes */
+static uint32_t s_map_words, s_map_total;
+static md_sum_t s_map_sum;
+static bool s_map_whole;
+
+static void copy_reset(void);
+
+static uint8_t *scratch(void) {
+  return md_main_window(NULL) + MD_REQUEST_BYTES;
+}
+
+void md_sd_init(bool mounted) { s_sd = mounted; }
+bool md_sd_ok(void) { return s_sd; }
+
+bool md_sd_paks_ok(void) {
+  if (!s_sd || !s_numpaks) return false;
+  for (unsigned i = 0; i < s_numpaks; i++)
+    if (!s_paks[i].ok) return false;
+  return true;
+}
+
+static void pak_path(char *buf, size_t size, const char *name) {
+  snprintf(buf, size, FOLDER "/%s", name);
+}
+
+/* A name the TT sent: letters, digits and . _ - /, not starting with /
+ * and without "..". */
+static bool name_ok(const char *name) {
+  if (!name[0] || name[0] == '/' || strstr(name, "..")) return false;
+  for (const char *p = name; *p; p++) {
+    const char c = *p;
+    if (!((c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') ||
+          (c >= '0' && c <= '9') || c == '.' || c == '_' || c == '-' ||
+          c == '/'))
+      return false;
+  }
+  return true;
+}
+
+static FIL *file_open(const char *path, BYTE mode) {
+  FIL *f = malloc(sizeof(*f));
+  if (!f) return NULL;
+  if (f_open(f, path, mode) != FR_OK) {
+    free(f);
+    return NULL;
+  }
+  return f;
+}
+
+static void file_close(FIL **f) {
+  if (!*f) return;
+  f_close(*f);
+  free(*f);
+  *f = NULL;
+}
+
+static bool file_read(FIL *f, uint32_t pos, void *dst, uint32_t len) {
+  UINT br = 0;
+  return f_lseek(f, pos) == FR_OK && f_read(f, dst, len, &br) == FR_OK &&
+         br == len;
+}
+
+/* The file at path against what the TT said of its GRP: 0, or
+ * MD_ERR_NO_GRP or MD_ERR_GRP_DIFF. */
+static uint16_t pak_check(const char *path, const pak_t *p) {
+  uint8_t hdr[16];
+  FIL *f = file_open(path, FA_READ);
+  if (!f) return MD_ERR_NO_GRP;
+  uint16_t err = MD_ERR_GRP_DIFF;
+  if (f_size(f) == p->size && file_read(f, 0, hdr, sizeof(hdr)) &&
+      !memcmp(hdr, "KenSilverman", 12) && md_le32(hdr + 12) == p->files) {
+    /* its directory, against the TT's sum of it */
+    md_sum_t s = {0, 0};
+    uint8_t *buf = scratch();
+    uint32_t at = p->dirofs, left = p->files * 16u;
+    while (left) {
+      const uint32_t n = left < SCRATCH_BYTES ? left : SCRATCH_BYTES;
+      if (!file_read(f, at, buf, n)) break;
+      md_sum(&s, buf, n);
+      at += n;
+      left -= n;
+    }
+    if (!left && md_sum_value(&s) == p->dirsum) err = 0;
+  }
+  file_close(&f);
+  return err;
+}
+
+uint16_t md_sd_hello(const uint16_t *b, uint32_t words, uint16_t *ok,
+                     char *why, unsigned whysize) {
+  pak_t *p = &s_paks[0];
+  char path[48];
+  uint16_t err;
+  md_sd_close();
+  copy_reset();
+  *ok = 0;
+  why[0] = 0;
+  s_numpaks = 0;
+  if (words < MD_HELLO_WORDS) return MD_ERR_BAD_CMD;
+  md_get_bytes((uint8_t *)p->name, b + MD_HELLO_NAME, MD_HELLO_NAME_WORDS * 2);
+  p->name[sizeof(p->name) - 1] = 0;
+  if (!name_ok(p->name) || strchr(p->name, '/')) return MD_ERR_BAD_CMD;
+  p->files = b[MD_HELLO_FILES];
+  p->size = md_get32(b + MD_HELLO_SIZE);
+  p->dirofs = 16;
+  p->dirsum = md_get32(b + MD_HELLO_DIRSUM);
+  p->ok = false;
+  s_numpaks = 1;
+  if (!s_sd) {
+    snprintf(why, whysize, "no SD card");
+    return MD_ERR_NO_SD;
+  }
+  pak_path(path, sizeof(path), p->name);
+  err = pak_check(path, p);
+  p->ok = !err;
+  if (p->ok)
+    *ok = 1;
+  else
+    snprintf(why, whysize, "%s %s SD card", p->name,
+             err == MD_ERR_NO_GRP ? "not on" : "differs on");
+  return err;
+}
+
+bool md_sd_pak_ident(unsigned i, uint32_t ident[4]) {
+  if (i >= s_numpaks) return false;
+  ident[0] = s_paks[i].files;
+  ident[1] = s_paks[i].size;
+  ident[2] = s_paks[i].dirofs;
+  ident[3] = s_paks[i].dirsum;
+  return true;
+}
+
+/* ------------------------------------------------------------------ */
+/* The copy from the TT                                                 */
+/* ------------------------------------------------------------------ */
+
+/* Bytes first, state last: the TT reads the state, then how far. */
+static void copy_publish(uint16_t state) {
+  md_main_status32(MD_ST_COPY_DONE, s_copy_done);
+  md_main_status(MD_ST_COPY_STATE, state);
+}
+
+/* No copy under way (a new HELLO): a part copied goes. */
+static void copy_reset(void) {
+  if (s_copy) {
+    file_close(&s_copy);
+    f_unlink(COPY_TMP);
+  }
+  s_copy_done = 0;
+  copy_publish(MD_CS_IDLE);
+}
+
+static void copy_fail(const char *why) {
+  if (s_copy) {
+    file_close(&s_copy);
+    f_unlink(COPY_TMP);
+  }
+  md_main_result(MD_NAME ": %s", why);
+  copy_publish(MD_CS_ERROR);
+  DPRINTF("copy: %s at %lu\n", why, (unsigned long)s_copy_done);
+  s_copy_done = 0;
+}
+
+/* Room for size bytes on the card, if FatFs can say. */
+static bool copy_room(uint32_t size) {
+  DWORD clusters = 0;
+  FATFS *fs = NULL;
+  if (f_getfree("", &clusters, &fs) != FR_OK || !fs) return true;
+  return (uint64_t)clusters * fs->csize * 512u >= size;
+}
+
+/* The folders of a path, as far as its last part. */
+static void make_folders(const char *path) {
+  char dir[48];
+  for (const char *p = strchr(path + 1, '/'); p; p = strchr(p + 1, '/')) {
+    const size_t n = (size_t)(p - path);
+    if (n >= sizeof(dir)) return;
+    memcpy(dir, path, n);
+    dir[n] = 0;
+    f_mkdir(dir); /* fails harmlessly if it is there */
+  }
+}
+
+void md_sd_copy(uint32_t offset, uint32_t size, unsigned pak,
+                const uint16_t *words, uint32_t len) {
+  char path[48];
+  /* a retry of a chunk already written, the first too, or of one of a
+   * copy finished */
+  if (s_copy_done && pak == s_copy_pak && offset + len <= s_copy_done) return;
+  if (offset == 0) {
+    copy_reset();
+    md_sd_close();
+    if (!s_sd) {
+      copy_fail("no SD card");
+      return;
+    }
+    if (pak >= s_numpaks || size != s_paks[pak].size) {
+      copy_fail("no such GRP");
+      return;
+    }
+    pak_path(path, sizeof(path), s_paks[pak].name);
+    make_folders(path);
+    f_unlink(COPY_TMP);
+    /* Short of room, the file it replaces goes first. */
+    if (!copy_room(size)) f_unlink(path);
+    if (!copy_room(size)) {
+      copy_fail("SD card full");
+      return;
+    }
+    s_copy = file_open(COPY_TMP, FA_WRITE | FA_CREATE_ALWAYS);
+    if (!s_copy) {
+      copy_fail("can't write to SD card");
+      return;
+    }
+    s_copy_pak = pak;
+    copy_publish(MD_CS_COPYING);
+  }
+  if (!s_copy) return; /* stopped already: the TT sees why */
+  if (offset != s_copy_done || pak != s_copy_pak || offset + len > size) {
+    copy_fail("the GRP came out of order");
+    return;
+  }
+  uint8_t *buf = scratch();
+  UINT bw = 0;
+  md_get_bytes(buf, words, len);
+  const FRESULT fr = f_write(s_copy, buf, len, &bw);
+  if (fr != FR_OK || bw != len) {
+    copy_fail(fr == FR_OK ? "SD card full" : "SD card failed");
+    return;
+  }
+  s_copy_done += len;
+  if (s_copy_done < size) {
+    copy_publish(MD_CS_COPYING);
+    return;
+  }
+
+  /* all there: checked, then in place */
+  const bool closed = f_close(s_copy) == FR_OK;
+  free(s_copy);
+  s_copy = NULL;
+  pak_t *p = &s_paks[pak];
+  if (!closed || pak_check(COPY_TMP, p)) {
+    f_unlink(COPY_TMP);
+    copy_fail("the GRP's copy differs from the TT's");
+    return;
+  }
+  pak_path(path, sizeof(path), p->name);
+  f_unlink(path);
+  if (f_rename(COPY_TMP, path) != FR_OK) {
+    f_unlink(COPY_TMP);
+    copy_fail("can't rename the copy");
+    return;
+  }
+  p->ok = true;
+  md_main_result(MD_NAME ": copied");
+  copy_publish(MD_CS_DONE);
+  DPRINTF("copy: %s, %lu bytes\n", path, (unsigned long)size);
+}
+
+/* ------------------------------------------------------------------ */
+/* Reading the paks                                                     */
+/* ------------------------------------------------------------------ */
+
+void md_sd_close(void) {
+  if (!s_open) return;
+  f_close(&s_open->f);
+  free(s_open);
+  s_open = NULL;
+}
+
+bool md_sd_read(unsigned pak, uint32_t pos, void *dst, uint32_t len) {
+  if (!s_sd || pak >= s_numpaks || !s_paks[pak].ok) return false;
+  if (s_open && s_open_pak != pak) md_sd_close();
+  if (!s_open) {
+    char path[48];
+    s_open = malloc(sizeof(*s_open));
+    if (!s_open) return false;
+    pak_path(path, sizeof(path), s_paks[pak].name);
+    if (f_open(&s_open->f, path, FA_READ) != FR_OK) {
+      free(s_open);
+      s_open = NULL;
+      return false;
+    }
+#if defined(CREATE_LINKMAP)
+    s_open->f.cltbl = s_open->clmt;
+    s_open->clmt[0] = sizeof(s_open->clmt) / sizeof(s_open->clmt[0]);
+    if (f_lseek(&s_open->f, CREATE_LINKMAP) != FR_OK) s_open->f.cltbl = NULL;
+#endif
+    s_open_pak = pak;
+  }
+  return file_read(&s_open->f, pos, dst, len);
+}
+
+/* ------------------------------------------------------------------ */
+/* MAP: the level's sectors and walls, until LEVEL                      */
+/* ------------------------------------------------------------------ */
+
+void md_sd_map_write(uint32_t first, uint32_t total,
+                     const uint16_t *words, uint32_t n) {
+  UINT bw = 0;
+  if (first == 0) {
+    file_close(&s_map);
+    s_map_whole = false;
+    s_map_words = 0;
+    s_map_total = total;
+    s_map_sum.a = s_map_sum.b = 0;
+    if (!s_sd) return;
+    md_sd_close();
+    make_folders(MAP_TMP);
+    s_map = file_open(MAP_TMP, FA_READ | FA_WRITE | FA_CREATE_ALWAYS);
+  }
+  /* a retry of a part already taken */
+  if (first < s_map_words && first + n <= s_map_words) return;
+  if (!s_map || first != s_map_words || total != s_map_total ||
+      n > total - first) {
+    file_close(&s_map);
+    s_map_whole = false;
+    return;
+  }
+  if (f_lseek(s_map, first * 2u) != FR_OK ||
+      f_write(s_map, words, n * 2u, &bw) != FR_OK || bw != n * 2u) {
+    file_close(&s_map);
+    return;
+  }
+  md_sum_words(&s_map_sum, words, n);
+  s_map_words += n;
+  if (s_map_words == s_map_total) {
+    s_map_whole = f_sync(s_map) == FR_OK;
+  }
+}
+
+bool md_sd_map_ok(uint32_t numsectors, uint32_t numwalls, uint32_t sum) {
+  return s_map && s_map_whole &&
+         s_map_total ==
+             numsectors * MD_SECTOR_WORDS + numwalls * MD_WALL_WORDS &&
+         md_sum_value(&s_map_sum) == sum;
+}
+
+bool md_sd_map_read(uint32_t pos, void *dst, uint32_t len) {
+  return s_map && s_map_whole && pos + len <= s_map_total * 2u &&
+         file_read(s_map, pos, dst, len);
+}
+
+/* ------------------------------------------------------------------ */
+/* The packs made before                                                */
+/* ------------------------------------------------------------------ */
+
+void md_sd_cache_stamp(uint32_t stamp) {
+  char want[12], buf[12];
+  UINT n = 0;
+  if (!s_sd || stamp == s_stamp) return;
+  s_stamp = stamp;
+  snprintf(want, sizeof(want), "%08lX", (unsigned long)stamp);
+  FIL *f = file_open(STAMP, FA_READ);
+  if (f) {
+    if (f_read(f, buf, sizeof(buf) - 1, &n) != FR_OK) n = 0;
+    file_close(&f);
+  }
+  buf[n] = 0;
+  if (!strcmp(buf, want)) return;
+
+  /* packs another firmware made, which this one can't use, or packs of
+   * paks copied since */
+  DIR *d = malloc(sizeof(*d));
+  FILINFO *fi = malloc(sizeof(*fi));
+  if (d && fi && f_opendir(d, CACHE) == FR_OK) {
+    char path[48 + sizeof(fi->fname)];
+    while (f_readdir(d, fi) == FR_OK && fi->fname[0]) {
+      if (fi->fattrib & AM_DIR) continue;
+      snprintf(path, sizeof(path), CACHE "/%s", fi->fname);
+      f_unlink(path);
+    }
+    f_closedir(d);
+  }
+  free(d);
+  free(fi);
+  make_folders(STAMP);
+  f = file_open(STAMP, FA_WRITE | FA_CREATE_ALWAYS);
+  if (f) {
+    f_write(f, want, (UINT)strlen(want), &n);
+    file_close(&f);
+  }
+  DPRINTF("cache: stamp %s\n", want);
+}
+
+static void cache_path(char *buf, size_t size, uint32_t id) {
+  snprintf(buf, size, CACHE "/%08lX.PAK", (unsigned long)id);
+}
+
+bool md_sd_pack_load(uint32_t id, uint32_t check, md_progress_t progress) {
+  char path[48];
+  md_pack_header_t h;
+  if (!s_sd) return false;
+  cache_path(path, sizeof(path), id);
+  FIL *f = file_open(path, FA_READ);
+  if (!f) return false;
+  bool ok = file_read(f, 0, &h, sizeof(h)) && h.magic == MD_PACK_MAGIC &&
+            h.version == MD_PACK_VERSION && h.id == id && h.check == check &&
+            h.size == f_size(f) && h.size <= md_pack_max();
+  if (ok) ok = md_pack_begin(h.size, progress);
+  if (ok) {
+    uint8_t *buf = scratch();
+    uint32_t at = 0;
+    while (ok && at < h.size) {
+      const uint32_t n =
+          h.size - at < SCRATCH_BYTES ? h.size - at : SCRATCH_BYTES;
+      ok = file_read(f, at, buf, n);
+      if (ok) md_pack_write(buf, n);
+      at += n;
+      if (progress) progress(MD_PS_LOADING, at, h.size);
+    }
+    ok = ok && !md_pack_end();
+  }
+  file_close(&f);
+  if (!ok) {
+    /* damaged: it is made again */
+    DPRINTF("cache: %s no use\n", path);
+    f_unlink(path);
+  }
+  return ok;
+}
+
+void md_sd_pack_save(md_progress_t progress) {
+  char path[48];
+  const md_pack_header_t *h = (const md_pack_header_t *)md_pack_base();
+  const uint32_t id = md_pack_id();
+  if (!s_sd || !id) return;
+  make_folders(SAVE_TMP);
+  FIL *f = file_open(SAVE_TMP, FA_WRITE | FA_CREATE_ALWAYS);
+  if (!f) return;
+  uint8_t *buf = scratch();
+  const uint8_t *src = md_pack_base();
+  const uint32_t size = h->size;
+  bool ok = true;
+  for (uint32_t at = 0; ok && at < size;) {
+    const uint32_t n = size - at < SCRATCH_BYTES ? size - at : SCRATCH_BYTES;
+    UINT bw = 0;
+    memcpy(buf, src + at, n);
+    ok = f_write(f, buf, n, &bw) == FR_OK && bw == n;
+    at += n;
+    if (progress) progress(MD_PS_SAVING, at, size);
+  }
+  ok = f_close(f) == FR_OK && ok;
+  free(f);
+  cache_path(path, sizeof(path), id);
+  f_unlink(path);
+  if (!ok || f_rename(SAVE_TMP, path) != FR_OK) {
+    f_unlink(SAVE_TMP);
+    DPRINTF("cache: couldn't save %s\n", path);
+  }
+}

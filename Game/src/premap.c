@@ -25,6 +25,9 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 //-------------------------------------------------------------------------
 
 #include <stdlib.h>
+#ifdef SIDECART
+#include "sc_duke.h"
+#endif
 #include <string.h>
 
 #include "duke3d.h"
@@ -41,6 +44,15 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 extern uint8_t  everyothertime;
 short which_palookup = 9;
 
+
+/* with the SidecarT, cacheit's marking once more with every tile taken as
+   not cached: the tiles the level can show, for the cartridge's pack */
+#ifdef SIDECART
+static int sc_marking;
+#define SC_UNCACHED(t) (tiles[t].data == NULL || sc_marking)
+#else
+#define SC_UNCACHED(t) (tiles[t].data == NULL)
+#endif
 
 static void tloadtile(short tilenume)
 {
@@ -61,17 +73,17 @@ void cachespritenum(short i)
         case HYDRENT:
             tloadtile(BROKEFIREHYDRENT);
             for(j = TOILETWATER; j < (TOILETWATER+4); j++)
-                if(tiles[j].data == NULL) tloadtile(j);
+                if(SC_UNCACHED(j)) tloadtile(j);
             break;
         case TOILET:
             tloadtile(TOILETBROKE);
             for(j = TOILETWATER; j < (TOILETWATER+4); j++)
-                if(tiles[j].data == NULL) tloadtile(j);
+                if(SC_UNCACHED(j)) tloadtile(j);
             break;
         case STALL:
             tloadtile(STALLBROKE);
             for(j = TOILETWATER; j < (TOILETWATER+4); j++)
-                if(tiles[j].data == NULL) tloadtile(j);
+                if(SC_UNCACHED(j)) tloadtile(j);
             break;
         case RUBBERCAN:
             maxc = 2;
@@ -89,17 +101,17 @@ void cachespritenum(short i)
         case LIZTROOPONTOILET:
         case LIZTROOPDUCKING:
             for(j = LIZTROOP; j < (LIZTROOP+72); j++)
-                if(tiles[j].data == NULL)
+                if(SC_UNCACHED(j))
                     tloadtile(j);
             for(j=HEADJIB1;j<LEGJIB1+3;j++)
-                if(tiles[j].data == NULL)
+                if(SC_UNCACHED(j))
                     tloadtile(j);
             maxc = 0;
             break;
         case WOODENHORSE:
             maxc = 5;
             for(j = HORSEONSIDE; j < (HORSEONSIDE+4); j++)
-                if(tiles[j].data == NULL)
+                if(SC_UNCACHED(j))
                     tloadtile(j);
             break;
         case NEWBEAST:
@@ -132,7 +144,7 @@ void cachespritenum(short i)
         case LIZMANFEEDING:
         case LIZMANJUMP:
             for(j=LIZMANHEAD1;j<LIZMANLEG1+3;j++)
-                if(tiles[j].data == NULL)
+                if(SC_UNCACHED(j))
                     tloadtile(j);
             maxc = 80;
             break;
@@ -142,7 +154,7 @@ void cachespritenum(short i)
             {
                 maxc = 5;
                 for(j = 1420;j < 1420+106; j++)
-                    if(tiles[j].data == NULL)
+                    if(SC_UNCACHED(j))
                         tloadtile(j);
             }
             break;
@@ -164,7 +176,7 @@ void cachespritenum(short i)
     }
 
     for(j = PN; j < (PN+maxc); j++)
-        if(tiles[j].data == NULL)
+        if(SC_UNCACHED(j))
             tloadtile(j);
 }
 
@@ -174,14 +186,14 @@ void cachegoodsprites(void)
 
     if(ud.screen_size >= 8)
     {
-        if(tiles[BOTTOMSTATUSBAR].data == NULL)
+        if(SC_UNCACHED(BOTTOMSTATUSBAR))
             tloadtile(BOTTOMSTATUSBAR);
         if( ud.multimode > 1)
         {
-            if(tiles[FRAGBAR].data == NULL)
+            if(SC_UNCACHED(FRAGBAR))
                 tloadtile(FRAGBAR);
             for(i=MINIFONT;i<MINIFONT+63;i++)
-                if(tiles[i].data == NULL)
+                if(SC_UNCACHED(i))
                     tloadtile(i);
         }
     }
@@ -189,55 +201,55 @@ void cachegoodsprites(void)
     tloadtile(VIEWSCREEN);
 
     for(i=STARTALPHANUM;i<ENDALPHANUM+1;i++)
-        if (tiles[i].data == NULL)
+        if (SC_UNCACHED(i))
             tloadtile(i);
 
     for(i=FOOTPRINTS;i<FOOTPRINTS+3;i++)
-        if (tiles[i].data == NULL)
+        if (SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = BIGALPHANUM; i < BIGALPHANUM+82; i++)
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = BURNING; i < BURNING+14; i++)
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = BURNING2; i < BURNING2+14; i++)
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = CRACKKNUCKLES; i < CRACKKNUCKLES+4; i++)
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = FIRSTGUN; i < FIRSTGUN+3 ; i++ )
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = EXPLOSION2; i < EXPLOSION2+21 ; i++ )
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     tloadtile(BULLETHOLE);
 
     for( i = FIRSTGUNRELOAD; i < FIRSTGUNRELOAD+8 ; i++ )
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     tloadtile(FOOTPRINTS);
 
     for( i = JIBS1; i < (JIBS5+5); i++)
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = SCRAP1; i < (SCRAP1+19); i++)
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 
     for( i = SMALLSMOKE; i < (SMALLSMOKE+4); i++)
-        if(tiles[i].data == NULL)
+        if(SC_UNCACHED(i))
             tloadtile(i);
 }
 
@@ -327,6 +339,37 @@ void cacheit(void)
     }
 
 }
+
+#ifdef SIDECART
+void sc_mark_tiles(void)
+{
+    short i,j;
+
+    sc_marking = 1;
+    clearbufbyte(gotpic,sizeof(gotpic),0L);
+    cachegoodsprites();
+    for(i=0;i<numwalls;i++)
+    {
+        tloadtile(wall[i].picnum);
+        if(wall[i].overpicnum >= 0)
+            tloadtile(wall[i].overpicnum);
+    }
+    for(i=0;i<numsectors;i++)
+    {
+        tloadtile( sector[i].floorpicnum );
+        tloadtile( sector[i].ceilingpicnum );
+        if( sector[i].ceilingpicnum == LA)
+        {
+            tloadtile(LA+1);
+            tloadtile(LA+2);
+        }
+        for(j = headspritesect[i]; j >= 0; j = nextspritesect[j])
+            if(sprite[j].xrepeat != 0 && sprite[j].yrepeat != 0 && (sprite[j].cstat&32768) == 0)
+                cachespritenum(j);
+    }
+    sc_marking = 0;
+}
+#endif
 
 void docacheit(void)
 {
@@ -1562,6 +1605,9 @@ if (!VOLUMEONE)
 
     cacheit();
     docacheit();
+#ifdef SIDECART
+    sc_level();
+#endif
 
     if(ud.recstat != 2)
     {

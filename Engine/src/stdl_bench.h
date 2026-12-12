@@ -35,6 +35,9 @@ extern int32_t stdl_bench_fullcopy;
 
 uint32_t stdl_bench_now(void);
 
+/* A line more for BENCH.LOG at the timedemo's end (the SidecarT's), if set. */
+extern void (*stdl_bench_extra)(char *buf, int size);
+
 struct SDL_Renderer;
 /* After each present: the frame's timing, and its picture's hash. */
 void stdl_bench_frame(struct SDL_Renderer *renderer, const uint8_t *pixels,

@@ -3645,9 +3645,9 @@ static void loadpalette(void)
     kread(fil,palookup[globalpal],numpalookups<<8);
 
 
-    /*kread(fil,transluc,65536);*/
-    for (k = 0; k < (65536 / 4); k++)
-        kread32(fil, ((int32_t *) transluc) + k);
+    /* a table of bytes: kread32 swapped each four of them on a big-endian
+       machine, so every translucent pixel came from the wrong entry */
+    kread(fil,transluc,65536);
 
 
     

@@ -14,6 +14,8 @@
 /* 0 if it cannot (the view stack full, no memory): draw at full width */
 int setviewtohalf(void);
 void setviewhalfback(void);
+int halfview_dest(uint8_t **dst, int32_t *pitch, int32_t *w, int32_t *h);
+void halfview_filled(void);
 int halfview_box(int32_t *x, int32_t *y, int32_t *w, int32_t *h);
 
 #endif

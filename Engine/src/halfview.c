@@ -30,6 +30,9 @@ static uint8_t *halfbuf;
 static int32_t halfbuf_bytes;
 static int32_t half_vr, half_ya;
 static int32_t half_x1, half_y1, half_ww, half_w, half_h;
+static uint8_t *half_dst;		/* the view's first pixel on the screen */
+static int32_t half_pitch;		/* the screen's bytes a row */
+static int half_filled;			/* the screen has the view already */
 
 int setviewtohalf(void)
 {
@@ -61,6 +64,9 @@ int setviewtohalf(void)
     half_ww = ww;
     half_w = w;
     half_h = h;
+    half_pitch = ylookup[1];
+    half_dst = frameplace + ylookup[windowy1] + windowx1;
+    half_filled = 0;
 
     /* setviewtotile's backup: bakxsiz is the rows of ylookup that
        setviewback puts back */
@@ -91,6 +97,11 @@ void setviewhalfback(void)
 
     setviewback();
     setaspect(half_vr, half_ya);
+    if (half_filled)
+    {
+        half_filled = 0;
+        return;
+    }
 
     for (y = 0; y < half_h; y++)
     {
@@ -114,6 +125,26 @@ void setviewhalfback(void)
         if (half_ww & 1)
             d[half_ww - 1] = s[half_w - 1];
     }
+}
+
+/* where the view goes on the screen, for a copy that doubles it there
+   itself (sc_duke.c): its first pixel, the screen's bytes a row, and the
+   half view's pixels a row and rows; 0 while the half view is off */
+int halfview_dest(uint8_t **dst, int32_t *pitch, int32_t *w, int32_t *h)
+{
+    if (setviewcnt == 0 || frameplace != halfbuf)
+        return 0;
+    *dst = half_dst;
+    *pitch = half_pitch;
+    *w = half_w;
+    *h = half_h;
+    return 1;
+}
+
+/* the screen has the view already: setviewhalfback() leaves it */
+void halfview_filled(void)
+{
+    half_filled = 1;
 }
 
 /* the view's box, in pairs from an even x, while the half view is on */

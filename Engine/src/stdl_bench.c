@@ -160,6 +160,8 @@ static void write_hashes(const char *name, const uint32_t *h, uint32_t n)
 	fclose(f);
 }
 
+void (*stdl_bench_extra)(char *buf, int size);
+
 void stdl_bench_finish(const char *why)
 {
 	uint32_t total = stdl_bench_now() - td_t0;
@@ -205,6 +207,12 @@ void stdl_bench_finish(const char *why)
 			why, (unsigned long)td_frames, (unsigned long)td_tics, ss, st,
 			(unsigned long)(fps100 / 100), (unsigned long)(fps100 % 100),
 			sl, sr, sx, sc, sf, so);
+		if (stdl_bench_extra != NULL)
+		{
+			char extra[512];
+			stdl_bench_extra(extra, sizeof(extra));
+			fprintf(log, "%s\n", extra);
+		}
 		fclose(log);
 	}
 	printf("timedemo end\n");

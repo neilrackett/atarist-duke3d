@@ -1,0 +1,182 @@
+| Copyright (C) 2026 Neil Rackett
+| SPDX-License-Identifier: GPL-2.0-or-later
+|
+| Duke Nukem 3D with a SidecarT (sc_duke.c): commands to the cartridge,
+| and the copy of the view it drew. 68000 code, so that an ST's build has
+| them too; the CACR calls are a 68020's or later only.
+|
+| The commands are ataritt-quake's (src/sc_cart_tt.S, after atarist-rott,
+| stdoom and md-js), in gcc 4.6's a.out syntax: each word is a read of
+| ROM3 ($FB0000 + the word), which the RP2040 decodes, answering by
+| writing the command's token in ROM4. The token is the RP2040's seed
+| plus a count of attempts (sc_token_salt), so a late answer to an
+| attempt that timed out never passes for the answer to the next.
+|
+| int sc_write(long cmd, const void *buf, long bytes, long d3, long d4,
+|              long d5)
+|     a command of three longs and a buffer of up to 2048 bytes; 0, or -1
+|     with no token back in sc_timeout passes
+|
+| void sc_copy_double(const void *src, void *dst, long rows, long words,
+|                     long srcskip, long dstskip, const unsigned short *dbl)
+|     the view, from the cartridge's window to the screen: each word read
+|     is two pixels of the half view, the odd one in its high byte (the TT
+|     reads the RP2040's bytes swapped in each word), and goes to the
+|     screen as four, each pixel twice (dbl[p] = p * 0x101)
+|
+| unsigned long sc_cacr_swap(unsigned long keep, unsigned long set)
+|     CACR = (CACR & keep) | set, and the old CACR
+| void sc_cacr_put(unsigned long value)
+|
+| C's names through SYM, as draw_030.S's.
+
+#define SYM_CAT2(a, b) a ## b
+#define SYM_CAT(a, b) SYM_CAT2(a, b)
+#define SYM(x) SYM_CAT(__USER_LABEL_PREFIX__, x)
+
+#define ROM4_BASE	0xFA0000
+#define ROM3_BASE	0xFB0000
+#define TOKEN_ADDR	(ROM4_BASE + 0xF000)
+#define SEED_ADDR	(ROM4_BASE + 0xF004)
+#define CMD_MAGIC	0xABCD
+
+	.text
+
+| arguments past eleven registers and the return address
+#define ARG(n)	(48 + 4 * (n))(%sp)
+
+	.even
+	.globl	SYM(sc_write)
+SYM(sc_write):
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	ARG(0),%d0
+	move.l	ARG(1),%a4
+	move.l	ARG(2),%d1		| bytes
+	move.l	ARG(3),%d3
+	move.l	ARG(4),%d4
+	move.l	ARG(5),%d5
+	| d2: this attempt's token, the seed plus an odd step of the salt
+	move.l	SYM(sc_token_salt),%d2
+	add.l	#0x9E3779B9,%d2
+	move.l	%d2,SYM(sc_token_salt)
+	add.l	SEED_ADDR,%d2
+	lea	TOKEN_ADDR,%a1
+	move.l	#(ROM3_BASE + 0x8000),%a0
+	move.l	%d1,%a5			| the buffer's bytes, kept
+	addq.l	#1,%d1
+	and.w	#0xFFFE,%d1		| rounded up to words
+	move.l	%d1,%a6
+	add.w	#16,%d1			| the token, d3, d4 and d5
+	move.w	#CMD_MAGIC,%d7
+	tst.b	(%a0,%d7.w)
+	moveq	#0,%d7
+	add.w	%d0,%d7
+	tst.b	(%a0,%d0.w)
+	add.w	%d1,%d7
+	tst.b	(%a0,%d1.w)
+	add.w	%d2,%d7
+	tst.b	(%a0,%d2.w)
+	swap	%d2
+	add.w	%d2,%d7
+	tst.b	(%a0,%d2.w)
+	swap	%d2
+	add.w	%d3,%d7
+	tst.b	(%a0,%d3.w)
+	swap	%d3
+	add.w	%d3,%d7
+	tst.b	(%a0,%d3.w)
+	add.w	%d4,%d7
+	tst.b	(%a0,%d4.w)
+	swap	%d4
+	add.w	%d4,%d7
+	tst.b	(%a0,%d4.w)
+	add.w	%d5,%d7
+	tst.b	(%a0,%d5.w)
+	swap	%d5
+	add.w	%d5,%d7
+	tst.b	(%a0,%d5.w)
+	move.l	%a6,%d5			| the buffer's words
+	lsr.l	#1,%d5
+	beq.s	3f
+	move.l	%a5,%d1
+	btst	#0,%d1
+	beq.s	2f
+	subq.l	#1,%d5			| odd: the last word has its first byte
+	beq.s	4f
+2:	subq.l	#1,%d5
+1:	move.w	(%a4)+,%d0
+	add.w	%d0,%d7
+	tst.b	(%a0,%d0.w)
+	dbf	%d5,1b
+	move.l	%a5,%d1
+	btst	#0,%d1
+	beq.s	3f
+4:	move.b	(%a4)+,%d0
+	lsl.w	#8,%d0
+	add.w	%d0,%d7
+	tst.b	(%a0,%d0.w)
+3:	tst.b	(%a0,%d7.w)		| the checksum
+	| the token back in ROM4, and the seed moved on
+	move.l	SYM(sc_timeout),%d6
+	moveq	#0,%d0
+5:	cmp.l	(%a1),%d2
+	bne.s	6f
+	cmp.l	SEED_ADDR,%d2
+	bne.s	7f
+6:	subq.l	#1,%d6
+	bne.s	5b
+	moveq	#-1,%d0
+7:	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+
+| arguments past eight registers and the return address
+#define CARG(n)	(36 + 4 * (n))(%sp)
+
+	.even
+	.globl	SYM(sc_copy_double)
+SYM(sc_copy_double):
+	movem.l	%d2-%d7/%a2-%a3,-(%sp)
+	move.l	CARG(0),%a0		| src
+	move.l	CARG(1),%a1		| dst
+	move.l	CARG(2),%d7		| rows
+	ble.s	9f
+	move.l	CARG(3),%d6		| words a row
+	ble.s	9f
+	subq.l	#1,%d6
+	move.l	CARG(4),%d3		| from a row's end to the next, src
+	move.l	CARG(5),%d4		| and dst
+	move.l	CARG(6),%a2		| dbl
+	moveq	#0,%d1
+8:	move.l	%d6,%d5
+1:	move.w	(%a0)+,%d0		| odd pixel high, even low
+	move.b	%d0,%d1
+	lsr.w	#8,%d0
+	add.w	%d1,%d1
+	add.w	%d0,%d0
+	move.w	(%a2,%d1.w),(%a1)+
+	move.w	(%a2,%d0.w),(%a1)+
+	moveq	#0,%d1
+	dbf	%d5,1b
+	add.l	%d3,%a0
+	add.l	%d4,%a1
+	subq.l	#1,%d7
+	bne.s	8b
+9:	movem.l	(%sp)+,%d2-%d7/%a2-%a3
+	rts
+
+	.even
+	.globl	SYM(sc_cacr_swap)
+SYM(sc_cacr_swap):
+	.long	0x4e7a0002		| movec cacr,d0
+	move.l	%d0,%d1
+	and.l	4(%sp),%d1
+	or.l	8(%sp),%d1
+	.long	0x4e7b1002		| movec d1,cacr
+	rts
+
+	.even
+	.globl	SYM(sc_cacr_put)
+SYM(sc_cacr_put):
+	move.l	4(%sp),%d0
+	.long	0x4e7b0002		| movec d0,cacr
+	rts

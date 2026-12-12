@@ -43,6 +43,9 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #ifdef PORT_STDL
 #include "stdl_bench.h"
 #include "halfview.h"
+#ifdef SIDECART
+#include "sc_duke.h"
+#endif
 #endif
 #include "audiolib/fx_man.h"
 #include "audiolib/music.h"
@@ -3317,7 +3320,11 @@ void displayrooms(short snum,int32_t smoothratio)
         }
 #ifdef PORT_STDL
         /* low detail: the view half as wide, doubled out (halfview.c) */
-        else if( ud.detail==0 && !( ud.screen_tilting && p->rotscrnang ) &&
+        else if( ( ud.detail==0
+#ifdef SIDECART
+                   || sc_active()
+#endif
+                 ) && !( ud.screen_tilting && p->rotscrnang ) &&
                  (halfdetail = setviewtohalf()) != 0 )
             ;
 #endif
@@ -3410,6 +3417,12 @@ void displayrooms(short snum,int32_t smoothratio)
         if(choriz > 299) choriz = 299;
         else if(choriz < -99) choriz = -99;
 
+#ifdef SIDECART
+        /* the cartridge draws the view: no mirrors, no SE40 rooms */
+        if (halfdetail && sc_active())
+            gotpic[MIRROR>>3] &= ~(1<<(MIRROR&7));
+        else
+#endif
         se40code(cposx,cposy,cposz,cang,choriz,smoothratio);
 
         if ((gotpic[MIRROR>>3]&(1<<(MIRROR&7))) > 0)
@@ -3442,9 +3455,14 @@ void displayrooms(short snum,int32_t smoothratio)
             gotpic[MIRROR>>3] &= ~(1<<(MIRROR&7));
         }
 
+#ifdef SIDECART
+        if (!(halfdetail && sc_frame(cposx,cposy,cposz,cang,choriz,sect,smoothratio)))
+#endif
+        {
         drawrooms(cposx,cposy,cposz,cang,choriz,sect);
         animatesprites(cposx,cposy,cang,smoothratio);
         drawmasks();
+        }
 
         if(screencapt == 1)
         {
@@ -8213,6 +8231,12 @@ static void port_options(int *argc, char **argv)
 			port_detail = atoi(a + 8);
 		else if (strncmp(a, "+size=", 6) == 0)
 			port_size = atoi(a + 6);
+#ifdef SIDECART
+		else if (strcmp(a, "+nosidecart") == 0)
+			sc_disabled = 1;
+		else if (strcmp(a, "+scsync") == 0)
+			sc_sync = 1;
+#endif
 	}
 	*argc = j;
 	argv[j] = NULL;
@@ -8476,6 +8500,16 @@ int main(int argc,char  **argv)
    if (CONTROL_JoystickEnabled)
        CONTROL_CenterJoystick(CenterCenter,UpperLeft,LowerRight,CenterThrottle,CenterRudder);
         
+#ifdef SIDECART
+   {
+       char grp[512];
+       grp[0] = '\0';
+       findGRPToUse(grp);
+       FixFilePath(grp);
+       sc_start(grp[0] ? grp : "DUKE3D.GRP");
+       stdl_bench_extra = sc_stats;
+   }
+#endif
    puts("Loading palette/lookups.");
     if( setgamemode(ScreenWidth,ScreenHeight) < 0 )
     {

@@ -1,0 +1,19 @@
+{
+  "uuid": "<APP_UUID>",
+  "name": "Duke3D Accelerator",
+  "description": "Duke3D Accelerator turns your SidecarTridge Multi-device into a graphics card for Duke Nukem 3D on the Atari TT & Falcon.",
+  "image": "https://downloads.neilrackett.com/atarist-duke3d.webp",
+  "tags": [
+    "Game",
+    "FPS",
+    "GPU",
+    "Accelerator"
+  ],
+  "devices": [
+    "TT",
+    "Falcon"
+  ],
+  "binary": "https://downloads.neilrackett.com/atarist-duke3d/<APP_UUID>.uf2",
+  "md5": "<BINARY_MD5_HASH>",
+  "version": "<APP_VERSION>"
+}

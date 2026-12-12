@@ -1,0 +1,159 @@
+# Duke3D Accelerator
+
+Microfirmware for the [SidecarTridge Multi-device](https://sidecartridge.com)
+that draws Duke Nukem 3D's 3D view for the Atari port (`DUKE3D.TOS`). In
+the source it goes by MD/Duke for short.
+
+The Atari keeps running the game: the actors and the CON scripts, the
+player, the status bar, the weapon, menus and messages, and the keyboard
+and joystick. Each frame it sends the Multi-device the view, the sectors
+and walls that changed since it last sent them, and the sprites, as
+`animatesprites` leaves them, in and beside the sectors drawn last frame.
+The Multi-device's RP2040, at 400 MHz, draws the view with the game's own
+Build engine, ported to it, at half the width (up to 160 x 200), into the
+cartridge window. The Atari copies it to the screen, each pixel twice
+across, while the RP2040 draws the next, then draws the weapon and the
+status bar over it as usual.
+
+Without the Multi-device, or if it stops answering, `DUKE3D.TOS` draws
+the view itself, so one program serves both.
+
+## Installation
+
+You need a SidecarTridge Multi-device with about 15 MB free on its
+microSD card: 11 MB for a copy of the shareware `DUKE3D.GRP` (26 MB for
+the full game's), and about 1 MB for each level it has made. You put
+only the firmware there yourself: the game copies its GRP the first time.
+
+1. Build the firmware (`make build` here, below) and copy
+   `dist/<uuid>.uf2` and `dist/<uuid>.json` into `/apps` on the microSD
+   card.
+2. On the Booster screen, press Esc for the app list and select the
+   Duke3D Accelerator. The Atari restarts, and the cartridge says it is
+   ready as it boots.
+3. Run `DUKE3D.TOS` as usual. The first time, it copies `DUKE3D.GRP` to
+   `/duke3d` on the card before the game starts (Esc cancels it, and the
+   Atari then draws the view itself):
+
+   ```
+   Duke3D Accelerator <version>: DUKE3D.GRP not on SD card
+   Copying DUKE3D.GRP to your SD card (Esc to cancel): 42%
+   SidecarT: Duke3D Accelerator <version> draws the view
+   ```
+
+`+nosidecart` on the command line (or in `DUKEARGS.TXT`) leaves the
+cartridge alone; `+scsync` waits for each frame rather than drawing it
+while the Atari runs the next.
+
+## Each level
+
+Once a level is loaded, the Atari sends its sectors and walls (MAP, a
+part at a time, each written to the card before the next) and the tiles
+it can show (LEVEL): those of its walls, floors, ceilings and sky first,
+then every frame its sprites can take, as `cacheit` marks them. The
+RP2040 reads those tiles from its copy of the GRP and makes the level's
+pack in its flash: the map, the tiles, the palette's shades and
+remaps, the translucency table. A pack made before is taken from the
+card instead.
+
+The pack has 992 KB of flash, and about 200 KB of it is the map and the
+tables, which leaves about 790 KB for the art. A shareware level wants
+about 2 MB of it, so most tiles go in at half size, the sprites' first,
+then the largest. E1L1: 635 tiles, 444 of them at half size. The views
+show it as softer textures and sprites.
+
+## Each frame
+
+1. The Atari runs the game for frame N, and in `displayrooms`, in place
+   of `drawrooms`, `animatesprites` and `drawmasks` (`sc_frame`,
+   `Game/src/sc_duke.c`), it waits for frame N-1, copies it to the
+   screen, and sends frame N.
+2. The RP2040 draws frame N while the Atari draws the weapon and status
+   bar, presents, and runs the next frame's game.
+
+So the view is a frame behind the game. The sectors the RP2040 drew come
+back with the view, for the next frame's sprites and the automap, and so
+do the tiles it used, for the game's `gotpic`.
+
+Mirrors and SE40's rooms over rooms are not drawn with the cartridge.
+
+## Speed
+
+In Hatari, a TT at 32 MHz, the shareware `DEMO3.DMO`'s first 120 frames
+in low detail (one tic a frame, `+bench=1`):
+
+| | a frame | the view's part | frames a second |
+| --- | --- | --- | --- |
+| the Atari draws | 167.6 ms | 107.8 ms | 6.0 |
+| the Duke3D Accelerator draws | 81.1 ms | 21.8 ms | 12.3 |
+
+The rest of a frame is the game's logic (12.3 ms a tic), the weapon and
+status bar (15 ms), STDL's conversion of the screen (22 ms) and its
+other work. A real TT takes about 2.3 times Hatari's time (STDL's
+CPUCHK), so expect 5 to 6 frames a second there with the accelerator,
+and fewer in play, where the game runs a tic for every 1/30 s that
+passes: a real TT's 28 ms of logic a tic leaves little for the rest. The
+logic, not the view, is the limit then.
+
+## Building
+
+The firmware needs the Arm GNU toolchain and the submodules
+(`git submodule update --init --recursive` in the repository root). The
+cartridge stub is built with `stcmd`, as the game is.
+
+```sh
+export PICO_TOOLCHAIN_PATH=/path/to/arm-none-eabi/bin
+make build     # release firmware: dist/<uuid>.uf2 and .json
+make debug     # debug firmware, with a serial console
+```
+
+`version.txt` holds the version. `MD_PROTOCOL_VERSION`
+(`include/duke_md_protocol.h`) must be the same in `DUKE3D.TOS` and the
+firmware: with a mismatch the Atari says so and draws the view itself.
+
+## How it works
+
+| Where | What |
+| --- | --- |
+| `include/duke_md_protocol.h` | The protocol, shared by both sides: the window's layout, the status words, the commands, a frame's records and the pack's format |
+| `../Game/src/sc_duke.c`, `sc_cart.S` | The Atari's side: HELLO and the copy of the GRP, the level, the frame's records, the copy of the view |
+| `rp/src/md_proto.c` | Decodes the commands, read through ROM3, in an interrupt into a queue |
+| `rp/src/md_main.c` | The commands: HELLO, the GRP's copy, MAP, LEVEL, frames |
+| `rp/src/md_sd.c` | The SD card: the GRP, the map, and the packs made before |
+| `rp/src/md_build.c` | Makes a level's pack from the GRP |
+| `rp/src/md_pack.c` | The pack in flash |
+| `rp/src/duke/` | The Build engine's renderer (`r_engine.c`, `r_draw.c` from `Engine/src`), its walls in flash with the changed ones in RAM, its tiles in flash at full or half size, and its palette's shades made as they are used (`r_main.c`) |
+
+## Testing without hardware
+
+The firmware also builds for [EmuMD](https://github.com/neilrackett/emumd),
+which runs Multi-device firmware in its own build of Hatari. EmuMD is a
+submodule in `emu/emumd`; `mdfw.ini` says how to build the firmware for
+it.
+
+```sh
+cd sidecart
+emu/emumd/tools/mdfw hatari   # once: EmuMD's Hatari
+emu/emumd/tools/mdfw build    # build/duke3d-accelerator.mdfw
+```
+
+From the repository's root, `tools/emumd_bench.sh NAME "ARGS"` runs
+`dist/DUKE3D.TOS` with it headless, as `tools/hatari_bench.sh` runs it
+without, for example
+`tools/emumd_bench.sh demo3 "/dDEMO3.DMO +bench=1 +frames=120 +dump=100"`.
+EmuMD's RP2040 takes no time to draw, and its flash none to write, so it
+shows that the pictures are right, not how fast they come; the Atari's
+own times are right.
+
+## Licence
+
+Each of the firmware's files says its own licence: most are
+GPL-3.0-or-later, from the Quake and ROTT Accelerators, md-doom and the
+SidecarTridge microfirmware templates, and the protocol header and the
+renderer's glue are GPL-2.0-or-later, as the game's port includes them. The renderer in `rp/src/duke/` is
+the game's Build engine, "Build Engine & Tools" Copyright (c) 1993-1997
+Ken Silverman, under his BUILD licence (`BUILDLIC.TXT`), as the
+engine in `Engine/src` is. The SD card's driver and FatFs are Carl
+Kugler's
+[no-OS-FatFS-SD-SDIO-SPI-RPi-Pico](https://github.com/carlk3/no-OS-FatFS-SD-SDIO-SPI-RPi-Pico),
+Apache-2.0, a submodule in `fatfs-sdk`.

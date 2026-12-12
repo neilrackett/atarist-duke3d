@@ -27,6 +27,9 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #if WIN32
 	#include <fcntl.h>
 #endif
+#ifdef SIDECART
+#include "sc_duke.h"
+#endif
 
 #include <SDL2/SDL.h>
 
@@ -452,6 +455,9 @@ int loadplayer(int8_t spot)
     clearsoundlocks();
     cacheit();
     docacheit();
+#ifdef SIDECART
+    sc_level();
+#endif
 
     if (music_changed == 0)
         music_select = (ud.volume_number * 11) + ud.level_number;
