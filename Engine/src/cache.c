@@ -82,7 +82,10 @@ void allocache (uint8_t** newhandle, int32_t newbytes, uint8_t  *newlockptr)
 {
 	int32_t i, z, zz, bestz=0, daval, bestval, besto=0, o1, o2, sucklen, suckz;
 
-	newbytes = newbytes+15;
+	/* to 16 bytes, as Ken's had it: without the mask (lost with a cast's
+	   change) a tile of odd size left every block after it odd, and a
+	   68000 stops at the word tables there (kdfread's LZW buffers) */
+	newbytes = ((newbytes+15)&0xfffffff0);
 
 	if ((uint32_t)newbytes > (uint32_t)cachesize)
 	{
