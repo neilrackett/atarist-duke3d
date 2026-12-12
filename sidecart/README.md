@@ -160,16 +160,16 @@ frame and frames a second:
 | --- | --- | --- | --- |
 | TT, 32 MHz, TT-RAM | 167.6 (6.0) | 78.3 (12.8) | 51.2 (19.5) |
 | Falcon, 16 MHz, no fast RAM | 424.3 (2.4) | 190.2 (5.3) | 121.5 (8.2) |
-| STE, 8 MHz | 5,907 (0.17) | 2,369 (0.42) | 303.0 (3.3) |
-| Mega STE, 16 MHz with its cache | 3,248 (0.31) | 1,287 (0.78) | 180.8 (5.5) |
+| STE, 8 MHz | 4,558 (0.22) | 2,369 (0.42) | 288.6 (3.5) |
+| Mega STE, 16 MHz with its cache | 2,540 (0.39) | 1,287 (0.78) | 172.3 (5.8) |
 
 As planes, the TT no longer converts the view: STDL's conversion of the
 screen goes from 22 ms a frame to 1.4, and the view's copy is 8.9 ms.
 The whole of `DEMO1.DMO` goes from 116.5 ms a frame to 45.6, and of
 `DEMO2.DMO` from 85.7 to 48.9. What is left is mostly the game's logic.
 With its idle work skipped since, and the work around the view cut
-down, as planes the TT's 120 frames take 38.7 ms (38.3 with
-`DUKE3DP.TOS`, the build from gcc 13, LTO and PGO), the Falcon's 92.7,
+down, as planes the TT's 120 frames take 38.4 ms (38.1 with
+`DUKE3DP.TOS`, the build from gcc 13, LTO and PGO), the Falcon's 92.0,
 and the whole of `DEMO1.DMO` and `DEMO2.DMO` 39.5 and 42.3 (38.8 and
 40.8); the logic is 10.7 to 15.5 ms a tic in `DUKE3DP.TOS`. In play the game then runs one tic a frame, so where a
 frame takes longer than 1/30 s it slows down rather than dropping
@@ -177,10 +177,10 @@ frames.
 
 As planes, an ST converts nothing of the view either: its frame is the
 copy of the planes (12.1 ms on a Mega STE, 17.0 on an STE), the game's
-logic (84.7 and 143.2 ms a tic), the frame's records and
+logic (82.3 and 139.5 ms a tic), the frame's records and
 `animatesprites`, and the status bar. In play it too runs one tic a
-frame: standing in E1L1, an STE draws 5.3 frames a second and a Mega
-STE 8.5, the game at a sixth and at 28% of its speed. Its logic is the
+frame: standing in E1L1, an STE draws 5.6 frames a second and a Mega
+STE 9.0, the game at 19% and at 30% of its speed. Its logic is the
 limit. [doc/ATARI.md](../doc/ATARI.md) has the rest, and
 what that means on a real TT.
 

@@ -48,12 +48,12 @@ Hatari 2.6 (cycle-exact, EmuTOS 1.4), in ms a frame and frames a second:
 
 | | full detail | low detail | with the Duke3D Accelerator |
 | --- | --- | --- | --- |
-| TT, 32 MHz, TT-RAM | 206.8 (4.8) | 164.9 (6.1) | 38.7 (25.8) |
-| TT, `DUKE3DP.TOS` | 195.3 (5.1) | 159.2 (6.3) | 38.3 (26.1) |
-| Falcon, 16 MHz, no fast RAM | | 417.4 (2.4) | 92.7 (10.8) |
-| Falcon, `DUKE3DP.TOS` | | 411.4 (2.4) | 96.3 (10.4) |
-| STE, 8 MHz | | 5,907 (0.17) | 303.0 (3.3) |
-| Mega STE, 16 MHz with its cache | | 3,248 (0.31) | 180.8 (5.5) |
+| TT, 32 MHz, TT-RAM | 205.3 (4.9) | 163.2 (6.1) | 38.4 (26.0) |
+| TT, `DUKE3DP.TOS` | 193.9 (5.2) | 158.0 (6.3) | 38.1 (26.2) |
+| Falcon, 16 MHz, no fast RAM | | 414.4 (2.4) | 92.0 (10.9) |
+| Falcon, `DUKE3DP.TOS` | | 407.3 (2.5) | 95.9 (10.4) |
+| STE, 8 MHz | | 4,558 (0.22) | 288.6 (3.5) |
+| Mega STE, 16 MHz with its cache | | 2,540 (0.39) | 172.3 (5.8) |
 
 The accelerator's times are from EmuMD, whose RP2040 takes no time: on
 real hardware the RP2040 draws a frame while the Atari runs the next, so
@@ -102,19 +102,39 @@ atarist-rott's accelerator does:
   outside it was drawn on, copies none of it.
 
 So an ST converts nothing of the view either. A Mega STE's frame is then:
-- the game's logic, 84.7 ms a tic;
-- the frame's records and `animatesprites`, 32.6 ms;
+- the game's logic, 82.3 ms a tic;
+- the frame's records and `animatesprites`, 27.6 ms;
 - the copy of the planes, 12.1 ms, 10 of it the copy itself at the
   bus's speed;
 - the small pictures over the view, 3.0 ms;
-- the status bar and the rest of `displayrest`, 18.4 ms;
+- the status bar and the rest of `displayrest`, 17.3 ms;
 - STDL's conversion of the rest of the screen, 3.0 ms;
 - and the rest of its work: sending the frame, the presents, and TOS.
+
+Three things take 8.5 ms off a Mega STE's frame and 14 off an STE's:
+- Build's 64-bit multiplies (`mulscale`, `dmulscale`) are one inline
+  `muls.w` when both factors fit 16 bits, as in most of
+  `animatesprites`' and the moving sectors' (`rotatepoint`), where the
+  call to `m68k_smul64` cost some 300 cycles, most of it the call: 8.3
+  ms a frame of them on a Mega STE, 3.5 now.
+- The walls in and beside the view are checked for changes a sector's
+  run at a time (`sc_walls_changed`, `Game/src/sc_cart.S`), each wall
+  read in one `movem.l` and hashed as before: 26 µs a wall on a Mega
+  STE, against 41 for a call each.
+- The art cache's blocks are multiples of 16 bytes again ("The game
+  logic"): 1.7 ms a frame on a Mega STE, 3.1 on an STE.
+
+Without the accelerator an ST's frame is a quarter shorter than it was,
+the same frames, and all of that from the cache's blocks: the multiplies
+alone made it 0.4% longer on an STE, the renderer's seldom fitting 16
+bits, and 2.4% on a Mega STE, most of that its cache meeting the code
+laid out differently (with the renderer's multiplies as before, it was
+longer still). A TT's and a Falcon's are 1% shorter.
 
 Sent as pixels for the Atari to convert, as an ST did before
 (`+scchunky`, in low detail), these 120 frames take 2,369 ms on an STE
 and 1,287 on a Mega STE, whose frame was 624 ms taking the view in and
-176 converting the screen; as planes, 303.0 and 180.8.
+176 converting the screen; as planes, 288.6 and 172.3.
 
 Duke also sets the palette again every frame an explosion is in sight,
 which on an ST cost a new 16 colours and STDL's pass over the palette,
@@ -167,13 +187,13 @@ scene might not keep up with 30 tics a second at all.
 - **An ST plays the game with the accelerator, slowly.** It needs 4 MB:
   with 2 MB TOS says there is not enough memory. With 4 MB, 192 KB is
   left for the art cache, so it loads tiles from the disk as it goes.
-  In Hatari, standing in E1L1, a tic's logic is 89 to 109 ms on an STE
-  and 54 to 68 on a Mega STE, about three and two times the 1/30 s it
+  In Hatari, standing in E1L1, a tic's logic is 87 to 108 ms on an STE
+  and 52 to 68 on a Mega STE, about three and two times the 1/30 s it
   has. Without the accelerator, an STE in low detail draws a picture
-  every 13 to 24 s, about 110 tics apart, the game at a quarter of its
+  every 14 to 23 s, about 115 tics apart, the game at a quarter of its
   speed. With it, the game runs one tic a frame, as on a TT: an STE
-  draws 5.3 frames a second and a Mega STE 8.5, the game at a sixth and
-  at 28% of its speed. A plain 8 MHz ST runs it as an STE does. Its
+  draws 5.6 frames a second and a Mega STE 9.0, the game at 19% and at
+  30% of its speed. A plain 8 MHz ST runs it as an STE does. Its
   screen has 16 colours ("Known limits").
 
 No real Falcon has been timed: Hatari's Falcon is its TT at half the
@@ -238,6 +258,13 @@ Two places in 3D Realms' code where the compiler chose what the game did:
   linker put there: nothing in gcc 4.6's build, a pixel in gcc 13's. It
   wraps now, as the line beside it does.
 
+And one in Chocolate Duke3D's: **the art cache** rounded each block up by
+15 bytes but no longer to a multiple of 16, the mask lost in a change of
+casts, so a tile of odd size left every block after it at an odd
+address. A 68030 reads a word there in two goes; a 68000 stops at the
+first, as an ST with more than 4 MB of ST-RAM did in the demos' LZW
+tables. The blocks are multiples of 16 again.
+
 `+state=N` writes the state the hash covers after tic N to `STATE.TXT`:
 two builds' at the first tic where their hashes part show what parted.
 Built with `EXTRA_CFLAGS=-DLOGIC_PROF`, the timedemo also writes each
@@ -291,14 +318,15 @@ plays, which the demos and the checks rule out.
 
 On an ST with the accelerator, the view costs the Atari what it costs a
 TT: a copy at the bus's speed (12 ms a frame on a Mega STE, 17 on an
-STE) and no conversion. What is left is the game: its logic, 85 and 143
+STE) and no conversion. What is left is the game: its logic, 82 and 140
 ms a tic on a Mega STE and an STE in DEMO3's first 120 frames, two and a
 half to four times the 1/30 s a tic has, and its own work around the
-view, the frame's records with `animatesprites` (33 and 56 ms) and the
-status bar (18 and 30). `Engine/src/m68000_math.S` already does the
+view, the frame's records with `animatesprites` (28 and 47 ms) and the
+status bar (17 and 28). `Engine/src/m68000_math.S` already does the
 68000's multiplies and divides in fewer cycles than the compiler's
-calls. So an ST plays, but at a sixth (an STE) to 28% (a Mega STE) of
-the game's speed in play, and the logic is the limit.
+calls, and the commonest inline. So an ST plays, but at 19% (an STE) to
+30% (a Mega STE) of the game's speed in play, and the logic is the
+limit.
 
 ## Known limits
 
