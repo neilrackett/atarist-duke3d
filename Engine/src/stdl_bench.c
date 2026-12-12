@@ -64,26 +64,29 @@ static void dump_frame(void)
 	if (f != NULL)
 	{
 		/* the page shown, its planes back to pixels, where there is one of
-		   8 planes: the cartridge's planes are on it and not in td_pixels */
+		   8 planes, or an ST's 4 (pixels its 16 registers): the cartridge's
+		   planes are on it and not in td_pixels */
 		const STDL_Surface *scr = STDL_GetVideoSurface();
 		const Uint8 *page = NULL;
 		uint8_t *row = malloc(td_w);
 
 		STDL_SDL2_GetShownPage(td_renderer, &page, NULL);
-		if (page != NULL && scr != NULL && scr->planes == 8 && row != NULL)
+		if (page != NULL && scr != NULL &&
+		    (scr->planes == 8 || scr->planes == 4) && row != NULL)
 		{
+			const int np = scr->planes;
 			page += (long)((scr->h - td_h) / 2) * scr->stride +
-			        (((scr->w - td_w) / 2) & ~15);
+			        ((((scr->w - td_w) / 2) & ~15) * np >> 3);
 			for (y = 0; y < td_h; y++)
 			{
 				const Uint8 *l = page + (long)y * scr->stride;
 				int x, p;
 				for (x = 0; x < td_w; x++)
 				{
-					const Uint8 *g = l + (x >> 4) * 16;
+					const Uint8 *g = l + (x >> 4) * 2 * np;
 					const int bit = 15 - (x & 15);
 					uint8_t v = 0;
-					for (p = 0; p < 8; p++)
+					for (p = 0; p < np; p++)
 						v |= ((((g[2 * p] << 8) | g[2 * p + 1]) >> bit) & 1) << p;
 					row[x] = v;
 				}

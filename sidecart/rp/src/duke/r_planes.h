@@ -42,4 +42,16 @@ bool r_rotate(const r_canvas_t *cv, const uint16_t *rt,
 void r_planes(const uint8_t *src, int32_t pitch, int32_t w, int32_t h,
               uint8_t *dst);
 
+/* PALETTE's 256 words (duke_md_protocol.h): how an ST shows each colour
+   in its 16, for r_planes4. */
+void r_palette(const uint16_t *words);
+
+/* As r_planes, to an ST's four planes: w / 8 groups a row of four words,
+   each pixel two of the screen's across, its pens from r_palette's
+   dither by its place, the row's y & 3 and the screen's x & 3. dst may lie
+   over src as for r_planes. The colours the pixels have into colours,
+   a bit each (MD_ST_COLOURS). */
+void r_planes4(const uint8_t *src, int32_t pitch, int32_t w, int32_t h,
+               uint8_t *dst, uint16_t *colours);
+
 #endif /* R_PLANES_H */

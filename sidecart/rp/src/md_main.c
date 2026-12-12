@@ -33,6 +33,7 @@
 #include "md_proto.h"
 #include "md_sd.h"
 #include "duke/r_main.h"
+#include "duke/r_planes.h"
 #include "duke_md_protocol.h"
 #include "pico/stdlib.h"
 
@@ -116,11 +117,11 @@ static void publish_pack(uint16_t state) {
 
 /* Make the view in the window the ready one: its size first, the seq
  * last, as the TT polls the seq and then reads the rest. */
-static void publish_frame(uint16_t seq, unsigned w, unsigned h, bool planes,
-                          uint32_t render_us) {
+static void publish_frame(uint16_t seq, unsigned w, unsigned h,
+                          unsigned planes, uint32_t render_us) {
   status_set(MD_ST_VIEW_W, (uint16_t)w);
   status_set(MD_ST_VIEW_H, (uint16_t)h);
-  status_set(MD_ST_VIEW_PLANES, planes ? 1u : 0u);
+  status_set(MD_ST_VIEW_PLANES, (uint16_t)planes);
   status_set(MD_ST_RENDER_US, sat16(render_us));
   status_set(MD_ST_FRAMES, ++s_frames);
   __dmb();
@@ -198,6 +199,15 @@ static void cmd_map(const uint16_t *w, uint32_t n) {
   if (w[4]) status_set(MD_ST_ANSWER, w[4]);
 }
 
+/* an ST's dither, for its frames from the next */
+static void cmd_palette(const uint16_t *w, uint32_t n) {
+  if (n < 6 + MD_PAL_BYTES / 2) {
+    add_error(MD_ERR_BAD_CMD);
+    return;
+  }
+  r_palette(w + 6);
+}
+
 static void cmd_level(const uint16_t *w, uint32_t n) {
   uint16_t *req = (uint16_t *)md_main_window(NULL);
   const uint32_t first = md_get32(w), total = md_get32(w + 2);
@@ -238,7 +248,7 @@ static void cmd_level(const uint16_t *w, uint32_t n) {
 static void render(uint16_t seq) {
   static unsigned s_vw = MD_VIEW_MAX_W, s_vh = MD_VIEW_MAX_H;
   unsigned vw = 0, vh = 0;
-  bool planes = false;
+  unsigned planes = 0;
   r_stats_t st;
   const uint32_t t0 = time_us_32();
   if (R_RenderFrame(s_frame, s_frame_words, view(), &vw, &vh, &planes,
@@ -250,7 +260,7 @@ static void render(uint16_t seq) {
     /* still a frame, black, at the last size: the TT waits for one (a
        byte a pixel, which a TT that wanted planes doesn't copy) */
     add_error(MD_ERR_BAD_CMD);
-    planes = false;
+    planes = 0;
     vw = s_vw;
     vh = s_vh;
     for (unsigned y = 0; y < vh; y++)
@@ -269,6 +279,8 @@ static void render(uint16_t seq) {
   status_set(MD_ST_MISSING, st.missing);
   status_set(MD_ST_OVERFLOWS, st.overflows);
   status_set(MD_ST_ROTATES, st.rotates);
+  for (unsigned i = 0; i < MD_ST_COLOUR_WORDS; i++)
+    status_set(MD_ST_COLOURS + i, st.colours[i]);
   publish_frame(seq, vw, vh, planes, t1 - t0);
 #if defined(_DEBUG) && (_DEBUG != 0)
   if ((s_frames & 63u) == 0) {
@@ -343,6 +355,9 @@ static void dispatch(const md_cmd_t *c) {
       break;
     case MD_CMD_FRAME:
       cmd_frame(w, n);
+      break;
+    case MD_CMD_PALETTE:
+      cmd_palette(w, n);
       break;
     default:
       add_error(MD_ERR_BAD_CMD);

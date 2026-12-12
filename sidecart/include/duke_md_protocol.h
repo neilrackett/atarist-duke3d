@@ -45,7 +45,7 @@
 #include <stdint.h>
 #endif
 
-#define MD_PROTOCOL_VERSION 2
+#define MD_PROTOCOL_VERSION 3
 
 /* ------------------------------------------------------------------ */
 /* ROM4 window ($FA0000), byte offsets                                  */
@@ -71,7 +71,10 @@
  * pixel two of the screen's across and two down), as eight words, plane
  * 0 first, the leftmost pixel in each word's top bit. The TT copies them
  * to its screen as they are. At most MD_VIEW_PLANES_H rows: half of
- * MD_VIEW_BYTES is the drawing's, below. */
+ * MD_VIEW_BYTES is the drawing's, below. With MD_VWF_PLANES4 too, an
+ * ST's four: a group four words, 8 bytes, each pixel two of the
+ * screen's across through PALETTE's dither, which the ST copies to its
+ * screen as they are, each row to two lines. */
 #define MD_VIEW_MAX_W 160 /* each pixel two of the screen's across */
 #define MD_VIEW_MAX_H 200
 #define MD_VIEW_PITCH MD_VIEW_MAX_W
@@ -80,6 +83,7 @@
 #define MD_VIEW_END (MD_VIEW_OFFSET + MD_VIEW_BYTES)  /* $8180 */
 #define MD_VIEW_PLANES_H 100 /* a planes frame's rows, at most */
 #define MD_VIEW_GROUP_BYTES 16 /* a group: 8 planes, a word each */
+#define MD_VIEW_GROUP4_BYTES 8 /* an ST's: 4 planes */
 
 /* The frame's sectors drawn, a bit each (MD_MAX_SECTORS), as the engine's
  * gotsector: the TT takes the sprites of these and their neighbours for the
@@ -151,8 +155,13 @@
 #define MD_ST_COPY_DONE 37 /* 2 words: its bytes on the card so far    */
 #define MD_ST_HALVED 39    /* tiles the pack has at half size          */
 #define MD_ST_DROPPED 40   /* tiles the pack left out                  */
-#define MD_ST_VIEW_PLANES 41 /* 1: the ready view is planes             */
+#define MD_ST_VIEW_PLANES 41 /* the ready view's planes, 8 or 4; 0: a
+                              byte a pixel                            */
 #define MD_ST_ROTATES 42   /* the last frame's rotatesprites drawn     */
+#define MD_ST_COLOURS 48   /* 16 words: an MD_VWF_PLANES4 frame's colours,
+                              a bit each, word i's bit b colour 16 i + b,
+                              for the ST's choice of its 16             */
+#define MD_ST_COLOUR_WORDS 16
 
 #define MD_STATUS_MAGIC 0x4D44 /* 'MD' */
 
@@ -277,6 +286,16 @@
 #define MD_CMD_FRAME 0x0046
 #define MD_FRAME_MAX_BYTES (16 * 1024) /* all of a frame's parts */
 
+/* PALETTE (write). d3, d4 and d5 = 0. Buffer: MD_PAL_BYTES, for each of
+ * the 256 colours how an ST shows it in its 16, a word, as
+ * atarist-rott's MD_PAL_PENS: ((a << 4 | b) << 8) | k. Of a 4 x 4 Bayer
+ * cell's 16 thresholds (MD_BAYER_ROWS), those below 16 - k are pen a's and
+ * the rest pen b's (k = 0: a alone). MD_VWF_PLANES4 frames' pixels go
+ * through it, from the first frame drawn after it; until one comes, each
+ * colour is pen colour & 15. */
+#define MD_CMD_PALETTE 0x004A
+#define MD_PAL_BYTES 512
+
 /* A frame's records: a word of type << 8 | words that follow, then those
  * words. MD_REC_END ends them. */
 #define MD_REC_END 0x00
@@ -335,6 +354,14 @@
                                    frame's rotatesprites over it        */
 #define MD_VWF_TILT 0x0004      /* the view drawn into a tile, turned onto
                                    the screen by a rotatesprite          */
+#define MD_VWF_PLANES4 0x0008   /* with MD_VWF_PLANES: an ST's four planes,
+                                   through PALETTE's dither              */
+
+/* The dither's thresholds: MD_BAYER_ROWS[y & 3][x & 3] for the screen's pixel
+   (x, y), x on the screen and y a row of the view's (both of the
+   screen's lines it is copied to). */
+#define MD_BAYER_ROWS {{0, 8, 2, 10}, {12, 4, 14, 6}, {3, 11, 1, 9}, \
+                       {15, 7, 13, 5}}
 
 /* MD_REC_ROTATE: a rotatesprite, worked out on the TT as far as where its
    tile lands on the screen (the 320 x 200 screen's pixels, 16.16): texel

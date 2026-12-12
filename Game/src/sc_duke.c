@@ -63,6 +63,13 @@ void sc_copy_double030(const void *src, void *dst, long rows, long words,
                        long srcskip, long dstskip, const unsigned short *dbl);
 void sc_copy_planes(const void *src, void *dst, long rows, long bytes,
                     long lines);
+void sc_copy_planes4(const void *src, void *dst, long rows, long bytes,
+                     long lines);
+/* an ST's small drawing over the view, draw_small's and merge4's */
+void sc_draw_tile(const void *src, long h, void *dst, long pitch, long cols,
+                  long rows, const unsigned char *pal);
+void sc_merge4(const void *src, void *dst, uint32_t groups,
+               const uint32_t *spread);
 unsigned long sc_cacr_swap(unsigned long keep, unsigned long set);
 void sc_cacr_put(unsigned long value);
 
@@ -545,7 +552,14 @@ static uint32_t hash_words(const void *p, int longs)
 	uint32_t h = 0x9E3779B9UL;
 
 	while (longs--)
+#ifdef M68K_020
 		h = ((h << 5) | (h >> 27)) ^ (*l++ * 0x01000193UL);
+#else
+		/* a 68000 multiplies 32 bits in a call (about 230 cycles), eight a
+		   wall, and gcc rotates by 27 a bit at a time: h * 33 + the word
+		   sees any one word changed as well */
+		h = (h << 5) + h + *l++;
+#endif
 	return h;
 }
 
@@ -649,12 +663,24 @@ static long send_level(void)
 	return 0;
 }
 
-/* the screen's planes: 8 on a TT's or a Falcon's 256 colours */
+/* the screen's planes, if the cartridge's can go onto it: 8 on a TT's or
+   a Falcon's 256 colours, 4 on an ST's 16 (the 68000's build); else 0 */
+static int planes_screen(const STDL_Surface *s)
+{
+	if (s == NULL)
+		return 0;
+	if (s->planes == 8 && (s->stride == 320 || s->stride == 640))
+		return 8;
+#ifndef M68K_020
+	if (s->planes == 4 && s->stride == 160)
+		return 4;
+#endif
+	return 0;
+}
+
 static int screen_planes(void)
 {
-	STDL_Surface *s = STDL_GetVideoSurface();
-
-	return s ? s->planes : 0;
+	return planes_screen(STDL_GetVideoSurface());
 }
 
 /* the tiles the TT can draw over the view in play, first and last of each
@@ -697,6 +723,13 @@ static void want_tile(int first, int t)
 		SET_BIT(rec + MD_LV_TILES + MD_LV_TILE_WORDS, t);
 }
 
+#ifndef M68K_020
+/* An ST's 16, below */
+static int st_mixsent;		/* the cartridge has st_mix */
+static uint16_t st_cart[MD_ST_COLOUR_WORDS]; /* its last frame's colours */
+static unsigned long st_makes;	/* maps made */
+#endif
+
 void sc_level(void)
 {
 	char text[MD_RESULT_SIZE];
@@ -707,6 +740,9 @@ void sc_level(void)
 	sc_ready = 0;
 	sc_inflight = 0;
 	pl_on = pl_open = 0;
+#ifndef M68K_020
+	st_mixsent = 0;		/* a cartridge started again has none */
+#endif
 	memset(sc_seen, 0, sizeof(sc_seen));
 	if (!sc_present || sc_failed)
 		return;
@@ -761,11 +797,11 @@ void sc_level(void)
 	for (i = 0; i < (int)(sizeof(spawned) / sizeof(spawned[0])); i += 2)
 		for (j = spawned[i]; j <= spawned[i + 1]; j++)
 			want_tile(0, j);
-	/* and on a screen of 8 planes, what the TT draws over the view, which
+	/* and on a screen of planes, what the TT draws over the view, which
 	   the cartridge draws there (sc_rotate): the weapons, the HUD and the
 	   text. Those are wanted less, so halved first: the view is drawn at
 	   half the screen's size each way, so a half-size tile loses little */
-	if (screen_planes() == 8 && !sc_chunky)
+	if (screen_planes() && !sc_chunky)
 		for (i = 0; i < (int)(sizeof(overlay) / sizeof(overlay[0])); i += 2)
 			for (j = overlay[i]; j <= overlay[i + 1]; j++)
 				if (j != BOTTOMSTATUSBAR && j != FRAGBAR)
@@ -963,8 +999,8 @@ static uint8_t *fr_dst;
 static int32_t fr_pitch, fr_w, fr_h;
 static int fr_twice; /* doubled across (the half view), or as it is */
 static unsigned short fr_wait_seq;
-/* or planes: fr_rows of the screen's rows, each fr_lines lines, from fr_dst
-   and from fr_also if not NULL */
+/* or planes (8, or an ST's 4): fr_rows of the screen's rows, each
+   fr_lines lines, from fr_dst and from fr_also if not NULL */
 static int fr_planes, fr_lines;
 static int32_t fr_rows;
 static uint8_t *fr_also;
@@ -972,11 +1008,23 @@ static uint8_t *fr_also;
 /* in supervisor mode, the cache on: the window's planes onto the screen */
 static void copy_planes(const uint8_t *src, uint8_t *dst)
 {
-	const long bytes = fr_w * 2, rows = fr_rows >> 1;
+	/* a group, 8 of the view's pixels, is the screen's 16 */
+	const long bytes = fr_w * fr_planes / 4, rows = fr_rows >> 1;
+	const long line = 40L * fr_planes;
 
+#ifndef M68K_020
+	if (fr_planes == 4)
+	{
+		sc_copy_planes4(src, dst, rows, bytes, fr_lines);
+		if (fr_rows & 1)
+			sc_copy_planes4(src + rows * bytes, dst + rows * fr_lines * line,
+			                1, bytes, fr_lines >> 1);
+		return;
+	}
+#endif
 	sc_copy_planes(src, dst, rows, bytes, fr_lines);
 	if (fr_rows & 1)
-		sc_copy_planes(src + rows * bytes, dst + rows * fr_lines * 320L, 1,
+		sc_copy_planes(src + rows * bytes, dst + rows * fr_lines * line, 1,
 		               bytes, fr_lines >> 1);
 }
 
@@ -1031,7 +1079,8 @@ static long collect_frame(void)
 	st_frames++;
 	if (fr_dst != NULL && fr_planes)
 	{
-		if (STATUS[MD_ST_VIEW_PLANES] == 1 && STATUS[MD_ST_VIEW_W] == fr_w &&
+		if (STATUS[MD_ST_VIEW_PLANES] == fr_planes &&
+		    STATUS[MD_ST_VIEW_W] == fr_w &&
 		    STATUS[MD_ST_VIEW_H] == fr_h)
 		{
 			/* the data cache on for the copy, as below */
@@ -1042,6 +1091,11 @@ static long collect_frame(void)
 				copy_planes(src, fr_also);
 			if (sc_cpu >= 20)
 				sc_cacr_swap(~CACR_ED, CACR_CD);
+#ifndef M68K_020
+			if (fr_planes == 4)
+				for (y = 0; y < MD_ST_COLOUR_WORDS; y++)
+					st_cart[y] = STATUS[MD_ST_COLOURS + y];
+#endif
 		}
 	}
 	else if (fr_dst != NULL && STATUS[MD_ST_VIEW_PLANES] == 0 &&
@@ -1267,6 +1321,9 @@ int32_t sc_small = 2400;
 /* display.c: STDL's page on show, or NULL */
 const uint8_t *display_shown_page(void);
 
+/* the screen's planes this frame: 8, or an ST's 4 */
+static int pl_planes = 8;
+
 /* the planes last put on the screen, and the pages that may owe the
    view's groups from a frame STDL converted */
 static int pb_on;
@@ -1282,13 +1339,15 @@ static int32_t pl_my1, pl_my2;
 static uint8_t *page_origin(uint8_t *page, const STDL_Surface *scr)
 {
 	return page + (long)((scr->h - ydim) / 2) * scr->stride +
-	       (((scr->w - xdim) / 2) & ~15);
+	       ((((scr->w - xdim) / 2) & ~15) * scr->planes >> 3);
 }
 
 int sc_planes_frame(void)
 {
+	int planes;
+
 	pl_on = 0;
-	if (sc_chunky || !sc_active() || screen_planes() != 8)
+	if (sc_chunky || !sc_active() || !(planes = screen_planes()))
 		return 0;
 	if ((ps[myconnectindex].gm & (MODE_MENU | MODE_TYPE)) || ud.show_help ||
 	    ud.overhead_on || ud.camerasprite >= 0 || ud.coords ||
@@ -1302,6 +1361,7 @@ int sc_planes_frame(void)
 	pl_y1 = windowy1;
 	pl_x2 = windowx2;
 	pl_y2 = windowy2;
+	pl_planes = planes;
 	pl_on = 1;
 	return 1;
 }
@@ -1326,7 +1386,8 @@ static int frame_planes(int32_t x, int32_t y, int32_t z, short ang,
 	make_frame(x, y, z, ang, horiz, sect, smoothratio, w, h);
 	mk_keep = 0;
 	recn--;			/* its END, put back at the present */
-	vw[MD_VW_FLAGS] = MD_VWF_PLANES | (pl_tilt ? MD_VWF_TILT : 0);
+	vw[MD_VW_FLAGS] = MD_VWF_PLANES | (pl_tilt ? MD_VWF_TILT : 0) |
+	                  (pl_planes == 4 ? MD_VWF_PLANES4 : 0);
 	vw[MD_VW_SX1] = pl_x1;
 	vw[MD_VW_SY1] = pl_y1;
 	vw[MD_VW_SX2] = pl_x2;
@@ -1346,13 +1407,15 @@ static int collect_planes(unsigned short seq, uint8_t *dst, uint8_t *also,
                           long stride)
 {
 	fr_wait_seq = seq;
-	fr_planes = 1;
+	fr_planes = pl_planes;
 	fr_dst = dst;
 	fr_also = also;
 	fr_w = (pl_x2 - pl_x1 + 1) >> 1;
 	fr_h = (pl_y2 - pl_y1 + 2) >> 1;
 	fr_rows = pl_y2 - pl_y1 + 1;
-	fr_lines = (int)(stride / 320) * 2;
+	/* each of the screen's rows two lines of a TT's, one of a Falcon's or
+	   an ST's: 40 bytes a plane */
+	fr_lines = (int)(stride / (40 * pl_planes)) * 2;
 	Supexec(collect_frame);
 	fr_planes = 0;
 	if (!fr_ok)
@@ -1375,13 +1438,14 @@ static int planes_onto_page(unsigned short seq)
 {
 	STDL_Surface *scr = STDL_GetVideoSurface();
 	const uint8_t *shown = display_shown_page();
+	const long x = pl_x1 * pl_planes >> 3;
 	uint8_t *dst, *also = NULL;
 
-	dst = page_origin(scr->pixels, scr) + pl_y1 * (long)scr->stride + pl_x1;
+	dst = page_origin(scr->pixels, scr) + pl_y1 * (long)scr->stride + x;
 	if (pl_dirty > 0 && shown != NULL && shown != scr->pixels)
 	{
 		also = page_origin((uint8_t *)shown, scr) +
-		       pl_y1 * (long)scr->stride + pl_x1;
+		       pl_y1 * (long)scr->stride + x;
 		pl_dirty--;
 	}
 	return collect_planes(seq, dst, also, scr->stride);
@@ -1405,7 +1469,7 @@ static void mark(int32_t x1, int32_t y1, int32_t x2, int32_t y2)
 		uint32_t *d = (uint32_t *)(frameplace + ylookup[y]);
 
 		pl_marked[y] |= m;
-		for (g = 0; m; g++, m >>= 1)
+		for (g = x1 >> 4, m >>= g; m; g++, m >>= 1)
 			if (m & 1)
 				d[g * 4] = d[g * 4 + 1] = d[g * 4 + 2] = d[g * 4 + 3] =
 					0xFFFFFFFFUL;
@@ -1489,8 +1553,8 @@ static void draw_small(int32_t x0, int32_t y0, short picnum, int32_t w,
                        uint8_t dastat, int32_t cx1, int32_t cy1, int32_t cx2,
                        int32_t cy2)
 {
-	const uint8_t *tile, *pal;
-	int32_t X1 = x0 >> 16, X2 = (x0 + (w << 16)) >> 16;
+	const uint8_t *tile, *pal, *col;
+	int32_t X1 = x0 >> 16, X2 = (x0 + (w << 16)) >> 16, v0;
 	int32_t Y1 = y0 >> 16, Y2 = (y0 + (h << 16)) >> 16;
 	const int32_t pitch = ylookup[1];
 	int32_t X, Y, sh = dashade;
@@ -1509,11 +1573,21 @@ static void draw_small(int32_t x0, int32_t y0, short picnum, int32_t w,
 	if (sh > numpalookups - 1)
 		sh = numpalookups - 1;
 	pal = palookup[dapalnum] + (sh << 8);
-	for (X = X1; X < X2; X++)
+	/* screen column X + 1 is texel column u + 1, a multiply saved each */
+	col = tile + (((X1 << 16) + 65535 - x0) >> 16) * h;
+	v0 = ((Y1 << 16) + 65535 - y0) >> 16;
+#ifndef M68K_020
+	if (!(dastat & (4 | 64)))
 	{
-		const uint8_t *col = tile + (((X << 16) + 65535 - x0) >> 16) * h;
+		sc_draw_tile(col + v0, h, frameplace + ylookup[Y1] + X1, pitch,
+		             X2 - X1, Y2 - Y1, pal);
+		return;
+	}
+#endif
+	for (X = X1; X < X2; X++, col += h)
+	{
 		uint8_t *d = frameplace + ylookup[Y1] + X;
-		int32_t v = ((Y1 << 16) + 65535 - y0) >> 16;
+		int32_t v = v0;
 		if (dastat & 4)
 		{
 			for (Y = Y1; Y < Y2; Y++, v++, d += pitch)
@@ -1534,6 +1608,51 @@ static void draw_small(int32_t x0, int32_t y0, short picnum, int32_t w,
 			}
 		}
 	}
+}
+
+/* sc_rotate's scale and mulscales: on a 68000 each a call of some 300
+   cycles and a 64-bit divide, where text at its own size on a 320x200
+   screen asks only the cases that give a back exactly */
+static inline int32_t rt_scale320(int32_t a, int32_t d)
+{
+#ifndef M68K_020
+	if (d == 320)
+		return a;
+#endif
+	return scale(a, d, 320);
+}
+
+static inline int32_t rt_mul16(int32_t a, int32_t b)
+{
+#ifndef M68K_020
+	if (b == 65536)
+		return a;
+#endif
+	return mulscale16(a, b);
+}
+
+static inline int32_t rt_mul14(int32_t a, int32_t b)
+{
+#ifndef M68K_020
+	if (a == 16384)
+		return b;
+	if (a == 0)
+		return 0;
+#endif
+	return mulscale14(a, b);
+}
+
+/* v * n for sc_rotate's corners: a call on a 68000, where a tile at its
+   own size, as text is, has each v 65536 or 0 */
+static inline int32_t mul_fix(int32_t v, int32_t n)
+{
+#ifndef M68K_020
+	if (v == 65536)
+		return n << 16;
+	if (v == 0)
+		return 0;
+#endif
+	return v * n;
 }
 
 int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
@@ -1570,23 +1689,23 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
 		if ((dastat & 8) == 0)
 		{
 			x = xdimenscale;
-			sx = ((cx1 + cx2 + 2) << 15) + scale(sx - (320 << 15), xdimen, 320);
-			sy = ((cy1 + cy2 + 2) << 15) + mulscale16(sy - (200 << 15), x);
+			sx = ((cx1 + cx2 + 2) << 15) + rt_scale320(sx - (320 << 15), xdimen);
+			sy = ((cy1 + cy2 + 2) << 15) + rt_mul16(sy - (200 << 15), x);
 		}
 		else
 		{
-			x = scale(xdim, yxaspect, 320);
-			sx = (xdim << 15) + 32768 + scale(sx - (320 << 15), xdim, 320);
-			sy = (ydim << 15) + 32768 + mulscale16(sy - (200 << 15), x);
+			x = rt_scale320(yxaspect, xdim);
+			sx = (xdim << 15) + 32768 + rt_scale320(sx - (320 << 15), xdim);
+			sy = (ydim << 15) + 32768 + rt_mul16(sy - (200 << 15), x);
 		}
-		z = mulscale16(z, x);
+		z = rt_mul16(z, x);
 	}
-	xv = mulscale14(cosang, z);
-	yv = mulscale14(sinang, z);
+	xv = rt_mul14(cosang, z);
+	yv = rt_mul14(sinang, z);
 	if ((dastat & 2) || (dastat & 8) == 0)
 	{
-		xv2 = mulscale16(xv, xyaspect);
-		yv2 = mulscale16(yv, xyaspect);
+		xv2 = rt_mul16(xv, xyaspect);
+		yv2 = rt_mul16(yv, xyaspect);
 	}
 	else
 	{
@@ -1594,16 +1713,16 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
 		yv2 = yv;
 	}
 	/* texel (u, v) at (x0 + u xv2 - v yv2, y0 + u yv + v xv) */
-	x0 = sx - (xv2 * xoff - yv2 * yoff);
-	y0 = sy - (yv * xoff + xv * yoff);
+	x0 = sx - (mul_fix(xv2, xoff) - mul_fix(yv2, yoff));
+	y0 = sy - (mul_fix(yv, xoff) + mul_fix(xv, yoff));
 
 	/* its box, cut to its clip */
 	px[0] = x0;
 	py[0] = y0;
-	px[1] = x0 + xv2 * w;
-	py[1] = y0 + yv * w;
-	px[3] = x0 - yv2 * h;
-	py[3] = y0 + xv * h;
+	px[1] = x0 + mul_fix(xv2, w);
+	py[1] = y0 + mul_fix(yv, w);
+	px[3] = x0 - mul_fix(yv2, h);
+	py[3] = y0 + mul_fix(xv, h);
 	px[2] = px[1] + px[3] - x0;
 	py[2] = py[1] + py[3] - y0;
 	bx1 = bx2 = px[0];
@@ -1628,7 +1747,8 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
 		return viewtile;	/* not over the view: the TT's */
 
 	if (!viewtile && !(dastat & 1) && setviewcnt == 0 &&
-	    (bx2 - bx1 + 1) * (by2 - by1 + 1) <= sc_small)
+	    (int32_t)(int16_t)(bx2 - bx1 + 1) * (int16_t)(by2 - by1 + 1) <=
+	    sc_small)
 	{
 		/* small and solid: the TT's, into groups of 255 */
 		uint32_t t = stdl_bench_now();
@@ -1678,6 +1798,394 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
 	                    by2 <= pl_y2);
 }
 
+#ifndef M68K_020
+/*
+ * An ST's 16 colours
+ *
+ * On an ST's screen the cartridge's planes are in its 16 colours, which
+ * the Atari chooses: STDL is given them (STDL_SDL2_SetSTColours) for what
+ * it converts, the status bar and the rest, and the cartridge each
+ * colour's dither over them (PALETTE), as atarist-rott's does.
+ * - They are made as STDL makes its own (its st.c says why), from the
+ *   colours on the screen: those the cartridge's frames have drawn
+ *   (MD_ST_COLOURS) and those of the rest, the status bar, since the
+ *   game's palette was last another. Pen 0 is black, the border's, and
+ *   takes the palette's blacks; the rest are cut into up to 15 boxes, the
+ *   widest in a channel cut in two at its middle, each box's mean a pen.
+ *   A colour's nearest pen is its map, for STDL and merge4, and its
+ *   nearest two, mixed by how near each is, its dither on the cartridge
+ *   (atarist-rott's build_weights).
+ * - The colours are those of the game's palette before brightness and
+ *   flashes (the player's, which palto blends). At each palette change
+ *   each pen is its box's mean of the palette as it is now: palto's
+ *   blend of each colour is the blend of the means, so a flash or a fade
+ *   moves the 16 registers and the map stays. A new map has STDL convert
+ *   a whole screen again, and so is made only when the colours on the
+ *   screen no longer fit the one there is, as STDL judges it: their error
+ *   past a quarter more than it was when it was made.
+ * They are STDL's while the frames are planes; otherwise (menus, the
+ * ANM player's palettes) STDL makes its own.
+ */
+
+/* display.c: the 16 (rgb, 0-255) and the map onto them to STDL, or with
+   map NULL STDL's own again; and a clear of the screen */
+int display_st_colours(const uint8_t *map, const uint8_t *rgb);
+void display_clear(void);
+
+static const uint8_t *st_basep;	/* the palette the map is made from */
+static uint8_t st_base[768];	/* and as it was then, 0-63 */
+static int st_made;
+static uint8_t st_seen[32];	/* the colours on the screen since */
+static int st_rest;		/* the rest's in st_seen */
+static uint8_t st_box[256];	/* each colour's box, its pen, or 16 */
+static uint8_t st_pen[16][3];	/* the pens, the base's, in half-steps */
+static uint8_t st_map[256];	/* each colour's nearest pen */
+static uint16_t st_mix[256];	/* PALETTE's words */
+static uint32_t st_err, st_size, st_made_err; /* the fit (st_fit) */
+static uint8_t st_now[768];	/* the palette now, 0-63 */
+static int st_nowok;
+static int st_given;		/* STDL has them */
+static int st_whole;		/* the map is the whole palette's */
+
+#define ST_SEEN(c)	(st_seen[(c) >> 3] & (1 << ((c) & 7)))
+
+/* squares, for distances in half-steps of the palette's 0-63: d's at
+   ST_SQ(d), -126 to 126 */
+static uint16_t st_sqd[253];
+#define ST_SQ(d)	st_sqd[(d) + 126]
+/* each colour's pen a bit a plane, plane p's at bit 8 p, for sc_merge4 */
+static uint32_t st_spread[256];
+
+static unsigned st_dist(int c, int k)
+{
+	const uint8_t *v = st_base + c * 3, *p = st_pen[k];
+
+	return ST_SQ(v[0] * 2 - p[0]) + ST_SQ(v[1] * 2 - p[1]) +
+	       ST_SQ(v[2] * 2 - p[2]);
+}
+
+/* colour c's nearest pen and next, and its map and dither */
+static unsigned st_place(int c)
+{
+	const uint8_t *v = st_base + c * 3;
+	const short r = (short)(v[0] * 2), g = (short)(v[1] * 2),
+	            bl = (short)(v[2] * 2);
+	unsigned bd = 0xFFFF, sd = 0xFFFF, kk, d;
+	int b = 0, sec = 0, k;
+
+	/* st_dist's, spelt out: 4,096 a map */
+	for (k = 0; k < 16; k++)
+	{
+		const uint8_t *p = st_pen[k];
+		if (k && p[0] == 255)
+			continue;	/* no box */
+		d = (unsigned)ST_SQ(r - p[0]) + ST_SQ(g - p[1]) + ST_SQ(bl - p[2]);
+		if (d < bd)
+			sd = bd, sec = b, bd = d, b = k;
+		else if (d < sd)
+			sd = d, sec = k;
+	}
+	kk = bd == 0 || sd == 0xFFFF ? 0 : (16 * bd + (bd + sd) / 2) / (bd + sd);
+	st_map[c] = (uint8_t)b;
+	st_mix[c] = (uint16_t)((((b << 4) | (kk ? sec : b)) << 8) | kk);
+	return bd;
+}
+
+/* colour c into the fit: its distance from its pen, and its size */
+static void st_fit(int c)
+{
+	const uint8_t *v = st_base + c * 3;
+
+	st_err += st_dist(c, st_map[c]);
+	st_size += v[0] + v[1] + v[2];
+}
+
+/* the fit as a share of the colours' size, as STDL's error */
+static uint32_t st_error(void)
+{
+	return (st_err << 4) / ((st_size >> 4) + 1);
+}
+
+/* the box of list[start] on, count colours: each channel's least and most */
+static void st_bounds(const uint8_t *list, int start, int count, uint8_t *mn,
+                      uint8_t *mx)
+{
+	int i, c;
+
+	for (c = 0; c < 3; c++)
+		mn[c] = 63, mx[c] = 0;
+	for (i = start; i < start + count; i++)
+	{
+		const uint8_t *v = st_base + list[i] * 3;
+		for (c = 0; c < 3; c++)
+		{
+			if (v[c] < mn[c]) mn[c] = v[c];
+			if (v[c] > mx[c]) mx[c] = v[c];
+		}
+	}
+}
+
+/* st_base's map from the colours seen (all, if none) */
+static void st_make(void)
+{
+	uint8_t list[256], mn[16][3], mx[16][3];
+	short start[16], count[16];
+	long sum[16][3];
+	int n = 0, nbox = 0, i, k, c, any = 0;
+
+	if (!st_sqd[0])
+		for (i = 0; i < 253; i++)
+			st_sqd[i] = (uint16_t)((i - 126) * (i - 126));
+	for (i = 0; i < MD_ST_COLOUR_WORDS && !any; i++)
+		any = st_cart[i] != 0;
+	st_whole = !any;
+	memset(st_box, 16, sizeof(st_box));
+	for (i = 0; i < 255; i++)
+	{
+		const uint8_t *v = st_base + i * 3;
+		if (any && !ST_SEEN(i) && i)
+			continue;
+		if (!(v[0] | v[1] | v[2]))
+			st_box[i] = 0;		/* black: pen 0's */
+		else
+			list[n++] = (uint8_t)i;
+	}
+	if (n)
+	{
+		start[0] = 0;
+		count[0] = (short)n;
+		nbox = 1;
+		st_bounds(list, start[0], count[0], mn[0], mx[0]);
+	}
+	/* the box widest in a channel cut at that channel's middle */
+	while (nbox < 15)
+	{
+		int best = -1, range = 0, ch = 0, lo, hi, mid, b;
+		for (k = 0; k < nbox; k++)
+			for (c = 0; c < 3; c++)
+				if (mx[k][c] - mn[k][c] > range)
+				{
+					range = mx[k][c] - mn[k][c];
+					best = k;
+					ch = c;
+				}
+		if (best < 0)
+			break;
+		mid = (mn[best][ch] + mx[best][ch] + 1) >> 1;
+		lo = start[best];
+		hi = start[best] + count[best] - 1;
+		while (lo <= hi)
+		{
+			if (st_base[list[lo] * 3 + ch] < mid)
+				lo++;
+			else
+			{
+				const uint8_t t = list[lo];
+				list[lo] = list[hi];
+				list[hi--] = t;
+			}
+		}
+		b = nbox++;
+		start[b] = (short)lo;
+		count[b] = (short)(start[best] + count[best] - lo);
+		count[best] = (short)(lo - start[best]);
+		st_bounds(list, start[best], count[best], mn[best], mx[best]);
+		st_bounds(list, start[b], count[b], mn[b], mx[b]);
+	}
+
+	/* the pens, the boxes' means; then every colour placed */
+	memset(sum, 0, sizeof(sum));
+	for (k = 0; k < nbox; k++)
+		for (i = start[k]; i < start[k] + count[k]; i++)
+		{
+			st_box[list[i]] = (uint8_t)(k + 1);
+			for (c = 0; c < 3; c++)
+				sum[k + 1][c] += st_base[list[i] * 3 + c];
+		}
+	memset(st_pen, 255, sizeof(st_pen));
+	st_pen[0][0] = st_pen[0][1] = st_pen[0][2] = 0;
+	for (k = 0; k < nbox; k++)
+		for (c = 0; c < 3; c++)
+			st_pen[k + 1][c] = (uint8_t)((sum[k + 1][c] * 2 + count[k] / 2) /
+			                             count[k]);
+	st_err = st_size = 0;
+	for (i = 0; i < 256; i++)
+	{
+		uint32_t pen;
+		st_place(i);
+		pen = st_map[i];
+		st_spread[i] = (pen & 1) | (pen >> 1 & 1) << 8 |
+		               (pen >> 2 & 1) << 16 | (pen >> 3 & 1) << 24;
+		if (!any || ST_SEEN(i))
+			st_fit(i);
+	}
+	st_made_err = st_error();
+	st_made = 1;
+}
+
+/* the 16 now, each its box's mean of the palette as it is now */
+static void st_pens(uint8_t *rgb)
+{
+	const uint8_t *pal = st_nowok ? st_now : st_base;
+	unsigned short sum[17][3], cnt[17];
+	int i, k, c;
+
+	memset(sum, 0, sizeof(sum));
+	memset(cnt, 0, sizeof(cnt));
+	for (i = 0; i < 256; i++)
+	{
+		const int b = st_box[i];
+		cnt[b]++;
+		sum[b][0] += pal[i * 3];
+		sum[b][1] += pal[i * 3 + 1];
+		sum[b][2] += pal[i * 3 + 2];
+	}
+	for (k = 0; k < 16; k++)
+		for (c = 0; c < 3; c++)
+			rgb[k * 3 + c] = cnt[k] ? (uint8_t)(((unsigned long)sum[k][c] *
+			                                     255 + cnt[k] * 63 / 2) /
+			                                    (cnt[k] * 63))
+			                        : 0;
+}
+
+static void st_give(void)
+{
+	uint8_t rgb[48];
+
+	st_pens(rgb);
+	display_st_colours(st_map, rgb);
+}
+
+void sc_palette(const uint8_t *bgrx)
+{
+	int i;
+
+	for (i = 0; i < 256; i++, bgrx += 4)
+	{
+		st_now[i * 3] = bgrx[2];
+		st_now[i * 3 + 1] = bgrx[1];
+		st_now[i * 3 + 2] = bgrx[0];
+	}
+	st_nowok = 1;
+	if (st_given)
+		st_give();
+}
+
+/* in supervisor mode: the dither to the cartridge */
+static long send_palette(void)
+{
+	fr_ok = !command(MD_CMD_PALETTE, st_mix, MD_PAL_BYTES, 0, 0, 0);
+	return 0;
+}
+
+/* the colours of the screen outside the view, the Atari's, into st_seen */
+static void st_seen_rest(void)
+{
+	int32_t y, x;
+
+	for (y = 0; y < ydim; y++)
+	{
+		const uint8_t *row = frameplace + ylookup[y];
+		for (x = 0; x < xdim; x++)
+		{
+			if (y >= pl_y1 && y <= pl_y2 && x == pl_x1)
+				x = pl_x2 + 1;
+			if (x < xdim)
+				st_seen[row[x] >> 3] |= (uint8_t)(1 << (row[x] & 7));
+		}
+	}
+	st_rest = 1;
+}
+
+/* a planes frame on an ST's screen: the map made again if the game's
+   palette is another, or if the colours on the screen don't fit it; the
+   16 given to STDL, and the dither to the cartridge. 0 if the cartridge
+   didn't answer */
+static int st_colours(void)
+{
+	const uint8_t *base = ps[myconnectindex].palette;
+	int i, make = 0, came = 0;
+
+	if (base != NULL && (!st_made || base != st_basep))
+	{
+		if (!st_made || memcmp(base, st_base, sizeof(st_base)))
+		{
+			memcpy(st_base, base, sizeof(st_base));
+			memset(st_seen, 0, sizeof(st_seen));
+			st_rest = 0;
+			make = 1;
+		}
+		st_basep = base;
+	}
+	if (!st_made && !make)
+		return 1;
+	if (!st_rest)
+		st_seen_rest();
+	/* the colours the cartridge's last frame drew that are new: until
+	   some have come the map is the whole palette's */
+	for (i = 0; i < 256; i += 16)
+	{
+		unsigned w = st_cart[i >> 4], c;
+		for (c = i; w; c++, w >>= 1)
+			if ((w & 1) && !ST_SEEN(c))
+			{
+				st_seen[c >> 3] |= (uint8_t)(1 << (c & 7));
+				if (st_made && !st_whole)
+					st_fit(c);
+				came = 1;
+			}
+	}
+	if (st_whole && came)
+		make = 1;
+	if (make || st_error() > st_made_err + (st_made_err >> 2) + 2)
+	{
+		st_make();
+		st_mixsent = 0;
+		st_given = 0;
+		st_makes++;
+	}
+	if (!st_given)
+	{
+		/* a new map: STDL converts the page drawn on again whole, the view
+		   too, which the other pages then owe: the planes go onto the page
+		   on show as well until they have caught up */
+		st_give();
+		st_given = 1;
+		pl_dirty = 2;
+	}
+	if (!st_mixsent)
+	{
+		Supexec(send_palette);
+		if (!fr_ok)
+		{
+			sc_fail("no answer to PALETTE");
+			return 0;
+		}
+		st_mixsent = 1;
+	}
+	return 1;
+}
+
+/* merge(), on an ST's four planes: the TT's pixels each its nearest pen,
+   a row's marked groups at a time (sc_merge4, through st_spread) */
+static void merge4(void)
+{
+	STDL_Surface *scr = STDL_GetVideoSurface();
+	uint8_t *page = page_origin(scr->pixels, scr);
+	int32_t y;
+
+	for (y = pl_my1; y <= pl_my2; y++)
+	{
+		if (pl_marked[y])
+			sc_merge4(frameplace + ylookup[y], page + y * (long)scr->stride,
+			          pl_marked[y], st_spread);
+		pl_marked[y] = 0;
+	}
+	pl_my1 = 200;
+	pl_my2 = -1;
+}
+#endif
+
 static int send(void)
 {
 	Supexec(send_frame);
@@ -1697,8 +2205,7 @@ int sc_present_planes(int *fresh)
 
 	pl_open = 0;
 	pl_on = 0;
-	if (pl && (scr == NULL || scr->planes != 8 ||
-	           (scr->stride != 320 && scr->stride != 640)))
+	if (pl && planes_screen(scr) != pl_planes)
 		pl = 0;		/* not the screen sc_planes_frame saw */
 
 	/* the view's box this frame; the planes last put on the screen that
@@ -1714,6 +2221,27 @@ int sc_present_planes(int *fresh)
 		x2 = ((windowx2 + 16) & ~15) - 1, y2 = windowy2;
 	}
 	*fresh = pb_on && (pb_x1 < x1 || pb_y1 < y1 || pb_x2 > x2 || pb_y2 > y2);
+#ifndef M68K_020
+	if (!pl && st_given)
+	{
+		/* STDL's own colours again, for a screen it converts whole */
+		display_st_colours(NULL, NULL);
+		st_given = 0;
+	}
+	if (pl && pl_planes == 4)
+	{
+		if (!st_colours())
+			return 0;
+		/* an ST's screen compares every copy, with no way to turn it off
+		   for the groups the planes leave: a clear first, which the
+		   copies then differ from */
+		if (*fresh)
+		{
+			display_clear();
+			*fresh = 0;
+		}
+	}
+#endif
 	if (!pl)
 	{
 		pb_on = 0;
@@ -1765,6 +2293,11 @@ int sc_present_planes(int *fresh)
 	/* the TT's small drawing over them */
 	{
 		uint32_t t = stdl_bench_now();
+#ifndef M68K_020
+		if (pl_planes == 4)
+			merge4();
+		else
+#endif
 		merge();
 		st_trepack += stdl_bench_now() - t;
 	}
@@ -1804,6 +2337,13 @@ void sc_stats(char *buf, int size)
 	         st_small, st_planes ? st_tearly * 26 / st_planes : 0,
 	         st_planes ? st_tunpack * 26 / st_planes : 0,
 	         st_planes ? st_trepack * 26 / st_planes : 0);
+#ifndef M68K_020
+	if (st_makes)
+	{
+		const size_t n = strlen(buf);
+		snprintf(buf + n, size - n, "; an ST's 16 made %lu times", st_makes);
+	}
+#endif
 }
 
 #endif /* SIDECART */

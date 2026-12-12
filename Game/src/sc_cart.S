@@ -35,6 +35,15 @@
 |     row two of the screen's; 2 on a Falcon; and half that for an odd
 |     last row). After ataritt-quake's sc_copy_rows.
 |
+| void sc_copy_planes4(const void *src, void *dst, long rows, long bytes,
+|                      long lines)
+|     the same for an ST's four planes: rows of bytes (a multiple of 8,
+|     its groups) each to lines lines LINE4 bytes apart (2, or 1 for an
+|     odd last row), the next row lines lines on
+|
+| void sc_draw_tile(...), void sc_merge4(...): an ST's small drawing over
+|     the view (below)
+|
 | unsigned long sc_cacr_swap(unsigned long keep, unsigned long set)
 |     CACR = (CACR & keep) | set, and the old CACR
 | void sc_cacr_put(unsigned long value)
@@ -271,6 +280,176 @@ SYM(sc_copy_planes):
 	bra	9f
 6:	PLANES	2
 9:	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+
+| a line of an ST's screen: 160 bytes of 4 planes
+#define LINE4	160
+
+| PLANES4 lines: each row's 32-byte pieces and 8-byte tail to lines
+| lines, LINE4 bytes apart; then on to the next row
+	.macro	PLANES4 lines
+1:	move.l	%a6,%d6
+	bra.s	3f
+2:	movem.l	(%a0)+,%d0-%d5/%a2-%a3
+	movem.l	%d0-%d5/%a2-%a3,(%a1)
+	.if	\lines == 2
+	movem.l	%d0-%d5/%a2-%a3,LINE4(%a1)
+	.endif
+	lea	32(%a1),%a1
+3:	dbf	%d6,2b
+	move.l	%a4,%d6
+	bra.s	5f
+4:	move.l	(%a0)+,%d0
+	move.l	(%a0)+,%d1
+	.if	\lines == 2
+	move.l	%d0,LINE4(%a1)
+	move.l	%d1,LINE4+4(%a1)
+	.endif
+	move.l	%d0,(%a1)+
+	move.l	%d1,(%a1)+
+5:	dbf	%d6,4b
+	add.l	%a5,%a1
+	subq.l	#1,%d7
+	bne.s	1b
+	.endm
+
+	.even
+	.globl	SYM(sc_copy_planes4)
+SYM(sc_copy_planes4):
+	movem.l	%d2-%d7/%a2-%a6,-(%sp)
+	move.l	ARG(0),%a0		| src
+	move.l	ARG(1),%a1		| dst
+	move.l	ARG(2),%d7		| rows
+	ble	9f
+	move.l	ARG(3),%d6		| bytes a row
+	ble	9f
+	move.l	ARG(4),%d0		| lines
+	mulu.w	#LINE4,%d0
+	sub.l	%d6,%d0
+	move.l	%d0,%a5			| from a row's end to the next, dst
+	moveq	#24,%d0
+	and.l	%d6,%d0
+	lsr.l	#3,%d0
+	move.l	%d0,%a4			| 8-byte pieces after them
+	lsr.l	#5,%d6			| 32-byte pieces
+	move.l	%d6,%a6
+	cmp.l	#2,ARG(4)
+	beq.s	6f
+	PLANES4	1
+	bra.s	9f
+6:	PLANES4	2
+9:	movem.l	(%sp)+,%d2-%d7/%a2-%a6
+	rts
+
+| void sc_draw_tile(const void *src, long h, void *dst, long pitch,
+|                   long cols, long rows, const unsigned char *pal)
+|     draw_small's (sc_duke.c) on a 68000: cols columns of rows texels,
+|     each from src down dst's column pitch bytes a line through pal,
+|     255 left as it is; the next column h on in src and one on in dst
+	.even
+	.globl	SYM(sc_draw_tile)
+SYM(sc_draw_tile):
+	movem.l	%d2-%d7/%a2-%a4,-(%sp)
+	move.l	40(%sp),%a0		| src
+	move.l	44(%sp),%d4		| h
+	move.l	48(%sp),%a1		| dst
+	move.l	52(%sp),%d5		| pitch
+	move.l	56(%sp),%d6		| cols
+	move.l	60(%sp),%d7		| rows
+	move.l	64(%sp),%a2		| pal
+	subq.l	#1,%d6
+	bmi.s	9f
+	subq.l	#1,%d7
+	bmi.s	9f
+	moveq	#0,%d0			| a texel, its upper bytes clear
+	moveq	#-1,%d2
+1:	move.l	%a0,%a3
+	move.l	%a1,%a4
+	move.w	%d7,%d1
+2:	move.b	(%a3)+,%d0
+	cmp.b	%d2,%d0
+	beq.s	3f
+	move.b	(%a2,%d0.w),(%a4)
+3:	add.l	%d5,%a4
+	dbf	%d1,2b
+	add.l	%d4,%a0
+	addq.l	#1,%a1
+	dbf	%d6,1b
+9:	movem.l	(%sp)+,%d2-%d7/%a2-%a4
+	rts
+
+| void sc_merge4(const void *src, void *dst, unsigned long groups,
+|                const unsigned long *spread)
+|     merge4's row (sc_duke.c): for each bit g of groups, the 16 pixels at
+|     src + 16 g (255 none) onto the four plane words at dst + 8 g, where
+|     spread[c] is colour c's pen with plane p's bit at bit 8 p. Each
+|     pixel's bits go into a long, a byte a plane, shifted up one a pixel:
+|     after 8 a byte is a plane's 8 pixels.
+
+	.macro	PIX4 acc
+	move.b	(%a0)+,%d0
+	move.w	%d0,%d1
+	addq.b	#1,%d0			| X: the pixel is 255, none
+	addx.w	%d4,%d4
+	add.w	%d1,%d1
+	add.w	%d1,%d1
+	add.l	\acc,\acc
+	or.l	(%a2,%d1.w),\acc
+	.endm
+
+	.macro	MERGE4 plane
+	move.w	(%a1),%d1
+	eor.w	\plane,%d1
+	and.w	%d4,%d1
+	eor.w	%d1,(%a1)+
+	.endm
+
+	.even
+	.globl	SYM(sc_merge4)
+SYM(sc_merge4):
+	movem.l	%d2-%d6/%a2,-(%sp)
+	move.l	28(%sp),%a0		| src
+	move.l	32(%sp),%a1		| dst
+	move.l	36(%sp),%d6		| groups
+	move.l	40(%sp),%a2		| spread
+	moveq	#0,%d0			| a pixel, its upper bytes clear
+1:	lsr.l	#1,%d6
+	bcs.s	2f
+	beq	9f
+	lea	16(%a0),%a0
+	addq.l	#8,%a1
+	bra.s	1b
+2:	moveq	#0,%d2
+	moveq	#0,%d3
+	moveq	#0,%d4
+	.rept	8
+	PIX4	%d2			| pixels 0 to 7: A3 A2 A1 A0, A0 plane 0
+	.endr
+	.rept	8
+	PIX4	%d3			| 8 to 15: B3 B2 B1 B0
+	.endr
+	not.w	%d4			| the pixels drawn
+	beq.s	8f
+	move.l	%d2,%d5
+	and.l	#0x00FF00FF,%d5
+	lsl.l	#8,%d5
+	move.l	%d3,%d1
+	and.l	#0x00FF00FF,%d1
+	or.l	%d1,%d5			| A2 B2 A0 B0: planes 2 and 0
+	and.l	#0xFF00FF00,%d2
+	lsr.l	#8,%d3
+	and.l	#0x00FF00FF,%d3
+	or.l	%d3,%d2			| A3 B3 A1 B1: planes 3 and 1
+	MERGE4	%d5
+	MERGE4	%d2
+	swap	%d5
+	swap	%d2
+	MERGE4	%d5
+	MERGE4	%d2
+	bra	1b
+8:	addq.l	#8,%a1
+	bra	1b
+9:	movem.l	(%sp)+,%d2-%d6/%a2
 	rts
 
 	.even

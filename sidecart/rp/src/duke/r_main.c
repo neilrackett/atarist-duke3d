@@ -337,7 +337,7 @@ static void tilt_size(unsigned ttw, unsigned tth, unsigned *dw, unsigned *dh) {
 }
 
 bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
-                   unsigned *w, unsigned *h, bool *planes, uint8_t *seen,
+                   unsigned *w, unsigned *h, unsigned *planes, uint8_t *seen,
                    uint8_t *gotpic_out, r_stats_t *st) {
   const uint16_t *vw = NULL;
   uint32_t at = 0;
@@ -406,6 +406,7 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
   {
     const unsigned flags = vw[MD_VW_FLAGS];
     const bool pl = (flags & MD_VWF_PLANES) != 0;
+    const bool four = pl && (flags & MD_VWF_PLANES4) != 0;
     const bool tilt = pl && (flags & MD_VWF_TILT) != 0;
     const unsigned vwid = vw[MD_VW_W], vht = vw[MD_VW_H];
     const short sect = (short)vw[MD_VW_SECT];
@@ -451,7 +452,7 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
     }
     *w = vwid;
     *h = vht;
-    *planes = pl;
+    *planes = pl ? (four ? 4u : 8u) : 0u;
 
     frameplace = dest;
     setBytesPerLine(dpitch);
@@ -505,7 +506,10 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
           st->rotates++;
         k += 1 + n;
       }
-      r_planes(cv.buf, cv.pitch, cv.w, cv.h, view);
+      if (four)
+        r_planes4(cv.buf, cv.pitch, cv.w, cv.h, view, st->colours);
+      else
+        r_planes(cv.buf, cv.pitch, cv.w, cv.h, view);
     }
   }
 

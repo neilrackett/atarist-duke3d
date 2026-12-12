@@ -71,6 +71,11 @@ int sc_present_planes(int *fresh);
 int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
              short sect, int32_t smoothratio);
 
+/* display.c's VBE_setPalette, in the 68000's build: the 256 colours as
+   setbrightness gives them (blue, green, red, 0-63, and a byte spare), for
+   an ST's 16 while the cartridge's planes are on its screen. */
+void sc_palette(const uint8_t *bgrx);
+
 /* A frame the TT drew while the cartridge was up, and why. */
 #define SC_MISS_CAMERA 0 /* a security camera's view */
 #define SC_MISS_TILT 1   /* the view tilted (hit, or dead) */

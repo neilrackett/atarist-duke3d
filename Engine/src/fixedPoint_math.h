@@ -52,12 +52,26 @@ void vlin16first (int32_t i1, int32_t i2);
 
 static inline int32_t sqr (int32_t input1) { return input1*input1; }
 
+#if !defined(BUILD_C_DIV) && defined(__m68k__) && !defined(M68K_020)
+/* The 68000 multiplies 16 bits by 16 and divides 32 by 16: libgcc's
+   64-bit __muldi3 and __divdi3 cost some 770 and 4,700 cycles, these
+   (m68000_math.S) 150 to 350 for the same results. */
+int64_t m68k_smul64(int32_t a, int32_t b);
+int32_t m68k_div64(int64_t n, int32_t d);
+#endif
+
 /* internal use:32x32 = 64bit */
 static inline int64_t mul32_64(int32_t i1,int32_t i2)
 {
+#if !defined(BUILD_C_DIV) && defined(__m68k__) && !defined(M68K_020)
+	return m68k_smul64(i1, i2);
+#else
 	return (int64_t)i1*i2;
+#endif
 }
-#if !defined(BUILD_C_DIV) && defined(__m68k__) && (defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__))
+#if !defined(BUILD_C_DIV) && defined(__m68k__) && !defined(M68K_020)
+#define BUILD_DIV64(n, d) m68k_div64((n), (d))
+#elif !defined(BUILD_C_DIV) && defined(__m68k__) && (defined(__mc68020__) || defined(__mc68030__) || defined(__mc68040__) || defined(__mc68060__))
 /* The 68020 and later divide 64 bits by 32 in one instruction, where gcc
    calls libgcc's 64/64 __divdi3 (some 1,600 cycles on a TT). divs.l sets
    V and changes nothing when the quotient overflows 32 bits; the C then

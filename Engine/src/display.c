@@ -44,6 +44,9 @@
    TT Low's eight planes. */
 #include <SDL2/SDL_stdl.h>
 #include "stdl_bench.h"
+#if defined(SIDECART) && !defined(M68K_020)
+#include "stdl/stdl_video.h"
+#endif
 #endif
 
 
@@ -305,6 +308,7 @@ static void copy_box(int x, int y, int w, int h)
 #ifdef SIDECART
 /* Game/src/sc_duke.c */
 int sc_present_planes(int *fresh);
+void sc_palette(const uint8_t *bgrx);
 
 /* the page STDL shows, for sc_duke.c */
 const uint8_t *display_shown_page(void)
@@ -314,6 +318,35 @@ const uint8_t *display_shown_page(void)
 	STDL_SDL2_GetShownPage(renderer, &shown, NULL);
 	return shown;
 }
+
+#ifndef M68K_020
+/* an ST's screen: sc_duke.c's 16 colours (rgb, 0-255) and the map onto
+   them, or with map NULL STDL's own again */
+int display_st_colours(const uint8_t *map, const uint8_t *rgb)
+{
+	SDL_Color c[16];
+	int i;
+
+	if (map == NULL)
+		return STDL_SDL2_SetSTColours(renderer, NULL, NULL);
+	for (i = 0; i < 16; i++)
+	{
+		c[i].r = rgb[i * 3];
+		c[i].g = rgb[i * 3 + 1];
+		c[i].b = rgb[i * 3 + 2];
+		c[i].a = 255;
+	}
+	return STDL_SDL2_SetSTColours(renderer, map, c);
+}
+
+/* the screen cleared, for sc_duke.c: on an ST's screen, whose every
+   copy is compared, the next copies then converted where they differ
+   from the clear */
+void display_clear(void)
+{
+	SDL_RenderClear(renderer);
+}
+#endif
 #endif
 
 static void present_framebuffer(void)
@@ -339,6 +372,12 @@ static void present_framebuffer(void)
 	}
 	if (fresh)
 	{
+#ifndef M68K_020
+		/* an ST's screen compares every copy: a clear makes the groups
+		   the planes leave differ */
+		if (STDL_GetVideoSurface()->planes == 4)
+			SDL_RenderClear(renderer);
+#endif
 		STDL_SDL2_SetCompare(renderer, 0);
 		copy_box(0, 0, w, h);
 		STDL_SDL2_SetCompare(renderer, 1);
@@ -1300,13 +1339,29 @@ void VBE_setPalette(uint8_t  *palettebuffer)
 	//CODE EXPLORATION
 	//Used only to write the last palette to file.
 	memcpy(lastPalette, palettebuffer, 768);
+#if defined(SIDECART) && !defined(M68K_020)
+	/* an ST's 16, which sc_duke.c chooses while the cartridge's planes
+	   are on the screen */
+	sc_palette(palettebuffer);
+#endif
 
+#ifdef PORT_STDL
+	/* No FPU code on this build: soft float here cost every fade step,
+	   and a 68000's divide is a call, so a table */
+	static Uint8 to255[256];
+	static int to255_made;
+	if (!to255_made)
+	{
+		for (i = 0; i < 256; i++)
+			to255[i] = (Uint8)((i * 255) / 63);
+		to255_made = 1;
+	}
+#endif
 	for (i = 0; i < 256; i++){
 #ifdef PORT_STDL
-		/* No FPU code on this build: soft float here cost every fade step. */
-		sdlp->b = (Uint8) ((p[0] * 255) / 63);
-		sdlp->g = (Uint8) ((p[1] * 255) / 63);
-		sdlp->r = (Uint8) ((p[2] * 255) / 63);
+		sdlp->b = to255[p[0]];
+		sdlp->g = to255[p[1]];
+		sdlp->r = to255[p[2]];
 		sdlp->a = p[3];
 		p += 4;
 		sdlp++;

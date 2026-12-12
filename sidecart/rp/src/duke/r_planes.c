@@ -7,7 +7,9 @@
  * (the weapon, the crosshair, messages, the tilted view), drawn into the
  * view as it lies at half the screen's size each way; then the view
  * turned into the screen's eight planes, each of its pixels two of the
- * screen's across, for the TT to copy to its screen as they are.
+ * screen's across, for the TT to copy to its screen as they are; or into
+ * an ST's four (r_planes4), each colour shown as the ST's PALETTE says,
+ * as two of its 16 dithered.
  *
  * A rotatesprite comes worked out on the TT as far as where its tile
  * lands on the screen (MD_RT_*), so it lands where the TT's own would.
@@ -29,8 +31,14 @@ static uint32_t s_spread[16];
 /* a nibble's bits each twice: bit b to bits 2 b and 2 b + 1 */
 static uint8_t s_twice[16];
 
+/* PALETTE's dither (r_palette): each colour's two pens, a in the low
+   nibble and b in the next, and 16 - k above them, the thresholds below
+   which a shows */
+static uint16_t s_mix[256];
+
 void r_planes_init(void) {
   unsigned n, b;
+  for (n = 0; n < 256; n++) s_mix[n] = (uint16_t)((16u << 8) | (n & 15u));
   for (n = 0; n < 16; n++) {
     uint32_t s = 0;
     uint8_t t = 0;
@@ -202,6 +210,49 @@ void r_planes(const uint8_t *src, int32_t pitch, int32_t w, int32_t h,
         d[k] = (uint16_t)((s_twice[a >> 4] << 8) | s_twice[a & 15u]);
         d[k + 4] = (uint16_t)((s_twice[b >> 4] << 8) | s_twice[b & 15u]);
       }
+    }
+  }
+}
+
+void r_palette(const uint16_t *words) {
+  unsigned c;
+  for (c = 0; c < 256; c++) {
+    const unsigned w = words[c], k = (w & 0xFFu) > 16 ? 16 : (w & 0xFFu);
+    const unsigned a = (w >> 12) & 15u, b = (w >> 8) & 15u;
+    s_mix[c] = (uint16_t)(((16u - k) << 8) | (b << 4) | a);
+  }
+}
+
+void r_planes4(const uint8_t *src, int32_t pitch, int32_t w, int32_t h,
+               uint8_t *dst, uint16_t *colours) {
+  static const uint8_t bayer[4][4] = MD_BAYER_ROWS;
+  const int32_t groups = w >> 3;
+  uint16_t *d = (uint16_t *)(void *)dst;
+  int32_t y, g, k, p;
+
+  for (k = 0; k < MD_ST_COLOUR_WORDS; k++) colours[k] = 0;
+  for (y = 0; y < h; y++) {
+    const uint8_t *s = src + y * pitch, *t = bayer[y & 3];
+    for (g = 0; g < groups; g++, s += 8, d += 4) {
+      /* a pixel's pens, the screen's two across, each plane's bit of
+         them two bits of its byte of hi (the group's first eight of the
+         screen's pixels) or lo (its last), the leftmost highest */
+      uint32_t hi = 0, lo = 0;
+      for (k = 0; k < 8; k++) {
+        const unsigned m = s_mix[s[k]], lim = m >> 8;
+        colours[s[k] >> 4] |= (uint16_t)(1u << (s[k] & 15u));
+        const unsigned a = m & 15u, b = (m >> 4) & 15u;
+        const unsigned l = t[(2 * k) & 3] < lim ? a : b;
+        const unsigned r = t[(2 * k + 1) & 3] < lim ? a : b;
+        const uint32_t two = (s_spread[l] << 1) | s_spread[r];
+        if (k < 4)
+          hi = (hi << 2) | two;
+        else
+          lo = (lo << 2) | two;
+      }
+      for (p = 0; p < 4; p++)
+        d[p] = (uint16_t)((((hi >> (8 * p)) & 0xFFu) << 8) |
+                          ((lo >> (8 * p)) & 0xFFu));
     }
   }
 }

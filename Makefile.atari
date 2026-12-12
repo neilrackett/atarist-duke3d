@@ -122,6 +122,10 @@ GAME_SRCS = \
 # The engine's hottest loops in assembler (draw.c builds its C instead
 # with EXTRA_CFLAGS=-DDRAW_C, for comparison).
 ASM_SRCS = Engine/src/draw_030.S
+# and on the 68000, Build's 64-bit fixed point (fixedPoint_math.h)
+ifeq ($(MACHINE),st)
+ASM_SRCS += Engine/src/m68000_math.S
+endif
 
 # The Duke3D Accelerator's side (sidecart/): the view drawn by a SidecarT
 # when one is there. SIDECART=0 leaves it out.
