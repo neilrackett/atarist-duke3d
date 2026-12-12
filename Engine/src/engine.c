@@ -5964,6 +5964,9 @@ int insertspritestat(short statnum)
     headspritestat[statnum] = blanktouse;
 
     sprite[blanktouse].statnum = statnum;
+#ifdef PORT_STDL
+    insertedspritestat[statnum]++;
+#endif
 
     return(blanktouse);
 }

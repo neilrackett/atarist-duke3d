@@ -213,6 +213,9 @@ extern void drawbackground(void );
 extern void displayrooms(short snum,int32_t smoothratio);
 extern short LocateTheLocator(short n,short sn);
 extern short EGS(short whatsect,int32_t s_x,int32_t s_y,int32_t s_z,short s_pn,int8_t s_s,int8_t s_xr,int8_t s_yr,short s_a,short s_ve,int32_t s_zv,short s_ow,int8_t s_ss);
+#ifdef PORT_STDL
+extern short randomscrap(spritetype *s, short i);
+#endif
 extern uint8_t  wallswitchcheck(short i);
 extern short spawn(short j,short pn);
 extern void animatesprites(int32_t x,int32_t y,short a,int32_t smoothratio);

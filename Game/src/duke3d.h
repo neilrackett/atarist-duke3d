@@ -142,7 +142,13 @@ extern int g_iTicksPerFrame;
 
 #define    ALT_IS_PRESSED ( KB_KeyPressed( sc_RightAlt ) || KB_KeyPressed( sc_LeftAlt ) )
 #define    SHIFTS_IS_PRESSED ( KB_KeyPressed( sc_RightShift ) || KB_KeyPressed( sc_LeftShift ) )
+#ifdef PORT_STDL
+/* As the original below, its random numbers drawn in gcc 4.6's order (actors.c):
+   as a call's arguments, their order is the compiler's */
+#define    RANDOMSCRAP randomscrap(s,i)
+#else
 #define    RANDOMSCRAP EGS(s->sectnum,s->x+(TRAND&255)-128,s->y+(TRAND&255)-128,s->z-(8<<8)-(TRAND&8191),SCRAP6+(TRAND&15),-8,48,48,TRAND&2047,(TRAND&63)+64,-512-(TRAND&2047),i,5)
+#endif
 
 #define    BLACK 0
 #define    DARKBLUE 1

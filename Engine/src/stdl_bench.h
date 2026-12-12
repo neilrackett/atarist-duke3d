@@ -25,6 +25,8 @@ extern int32_t stdl_bench_tics;
 /* +check: each tic's game state and each frame's picture hashed, and
    the hashes written to BENCHTIC.TXT and BENCHFRM.TXT at the end. */
 extern int32_t stdl_bench_check;
+/* +nodraw: the timedemo draws nothing, for the game logic's time alone. */
+extern int32_t stdl_bench_nodraw;
 /* +frames=N: stop the timedemo after N frames (0: the whole demo). */
 extern int32_t stdl_bench_maxframes;
 /* +hold: stay at the end rather than quit (for the profiler). */
@@ -51,6 +53,10 @@ void stdl_bench_start(void);
 int stdl_bench_running(void);
 /* 1 once the timedemo has drawn its frames (+frames=N). */
 int stdl_bench_done(void);
+/* fn to run at the timedemo's end, before its results are written (a
+   script may stop the machine as soon as they are there): for a
+   profiling build's own files. */
+void stdl_bench_on_finish(void (*fn)(void));
 /* The results to BENCH.LOG (and the hashes), then the program ends. */
 void stdl_bench_finish(const char *why);
 

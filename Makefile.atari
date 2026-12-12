@@ -2,6 +2,7 @@
 #
 #   STCMD_NO_TTY=1 stcmd make -f Makefile.atari              TT / Falcon
 #   STCMD_NO_TTY=1 stcmd make -f Makefile.atari MACHINE=st   any ST-family
+#   tools/pgo.sh       TT / Falcon with gcc 13, LTO and PGO: dist/DUKE3DP.TOS
 #
 # The TT/Falcon build is compiled for the 68030, so the engine's 32x32->64
 # fixed-point multiplies and divides are a muls.l and a divs.l rather than
@@ -52,6 +53,29 @@ CROSS    = m68k-atari-mintelf-
 CPU      = -m68030
 OBJDIR   = build-elf
 TARGET   = dist/DUKE3DE.TOS
+# LTO=1: link-time optimisation across the game's and engine's C, in
+# build-elf-lto and dist/DUKE3DL.TOS.
+ifeq ($(LTO),1)
+OBJDIR   = build-elf-lto
+TARGET   = dist/DUKE3DL.TOS
+LTOFLAGS = -flto=auto
+endif
+# PGO=gen: a program that records a profile (Game/src/pgo.c writes PGO.DAT
+# when a timedemo ends), dist/DUKE3DG.TOS; PGO=use: the program built with
+# that profile, dist/DUKE3DP.TOS. tools/pgo.sh does both. The two share
+# their objects' folder, where gcc looks for each object's profile.
+ifneq ($(PGO),)
+OBJDIR  := $(OBJDIR)-pgo
+endif
+ifeq ($(PGO),gen)
+TARGET   = dist/DUKE3DG.TOS
+PGOFLAGS = -fprofile-generate -fno-profile-values -fprofile-info-section=gcov_info
+endif
+ifeq ($(PGO),use)
+TARGET   = dist/DUKE3DP.TOS
+PGOFLAGS = -fprofile-use -fno-profile-values -fprofile-correction \
+           -fprofile-partial-training -Wno-missing-profile -Wno-coverage-mismatch
+endif
 endif
 
 ENGINE_SRCS = \
@@ -110,6 +134,10 @@ CFLAGS    += -DSIDECART -Isidecart/include
 $(OBJDIR)/Game/src/sc_cart.o: CPU = -m68030
 endif
 
+ifeq ($(PGO),gen)
+GAME_SRCS += Game/src/pgo.c
+endif
+
 SRCS = $(ENGINE_SRCS) $(GAME_SRCS)
 OBJS = $(SRCS:%.c=$(OBJDIR)/%.o) $(ASM_SRCS:%.S=$(OBJDIR)/%.o)
 
@@ -129,7 +157,12 @@ SDL2_CFLAGS = -O2 -fomit-frame-pointer -std=gnu99 $(CPU) -msoft-float \
 # The add-on's c2p loops are top-level assembler under a.out's names
 # (_stdl_sdl2_c2p_plain1): this script gives each its ELF name as well.
 STDL_LIBS = $(SDL2_OBJS) $(OBJDIR)/sdl2alias.ld $(STDL)/libstdl-elf.a
-LINKCPU   = $(CPU)
+# Linked against the toolkit's 68000 libraries too: its 68020-60 ones,
+# which any 68030 flag picks, are built for an FPU (libgcc's soft-float
+# conversions among them), and their start-up stops on a Falcon without
+# one. The specs file leaves -m68030 out of that choice, so LTO's code,
+# compiled and assembled as the link runs, is still the 68030's.
+LINKCPU   = $(CPU) -specs=tools/libs68000.specs
 endif
 STDL_SRCS = $(wildcard $(STDL)/src/*.c $(STDL)/include/stdl/*.h \
                        $(STDL)/lib/xpad/src/*.c \
@@ -167,7 +200,7 @@ $(OBJDIR)/Game/src/%.o: CFLAGS += $(GAME_CFLAGS)
 
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
-	$(CC) $(CFLAGS) -c -o $@ $<
+	$(CC) $(CFLAGS) $(LTOFLAGS) $(PGOFLAGS) -c -o $@ $<
 
 $(OBJDIR)/%.o: %.S
 	@mkdir -p $(dir $@)
@@ -177,7 +210,7 @@ $(OBJDIR)/%.o: %.S
 # reading a crash's address); the program itself is stripped.
 $(TARGET): $(OBJS) $(STDL_LIBS)
 	@mkdir -p $(dir $@)
-	$(CC) $(LINKCPU) -o $(OBJDIR)/DUKE3D.SYM $(OBJS) $(STDL_LIBS) -lm
+	$(CC) $(if $(LTOFLAGS)$(PGOFLAGS),$(CFLAGS) $(LTOFLAGS) $(PGOFLAGS)) $(LINKCPU) -o $(OBJDIR)/DUKE3D.SYM $(OBJS) $(STDL_LIBS) -lm
 	cp $(OBJDIR)/DUKE3D.SYM $@
 	$(CROSS)strip $@
 	$(CROSS)flags --mfastram --mfastload --mfastalloc $@

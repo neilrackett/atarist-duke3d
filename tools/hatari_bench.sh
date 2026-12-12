@@ -32,6 +32,9 @@ PROG=${PROG:-$ROOT/dist/DUKE3D.TOS}
 MACHINE=${MACHINE:-tt}
 TOS=${TOS:-$ROOT/tmp/tos/etos512uk.img}
 HATARI=${HATARI:-/Applications/Hatari.app/Contents/MacOS/hatari}
+# No window (STDL's skill): nothing on the desktop, and no key typed there
+# reaches the run. SDL_VIDEODRIVER=cocoa shows one.
+export SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy}
 RUN=$ROOT/tmp/runs/$NAME
 
 rm -rf "$RUN"

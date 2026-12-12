@@ -30,8 +30,56 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #include "soundefs.h"
 #include "sounds.h"
 
+#ifdef LOGIC_PROF
+#include "stdl_bench.h"
+#include <stdio.h>
+#include <stdlib.h>
+static uint32_t lp_t[5][MAXTILES], lp_n[5][MAXTILES];
+static uint32_t lp_last; static int lp_cat = -1, lp_key, lp_reg;
+static void lp_dump(void)
+{
+	FILE *f = fopen("LOGPROF.TXT", "w");
+	int c, k;
+	if (!f) return;
+	for (c = 0; c < 5; c++)
+		for (k = 0; k < MAXTILES; k++)
+			if (lp_n[c][k])
+				fprintf(f, "%d %d %lu %lu\n", c, k, (unsigned long)lp_t[c][k], (unsigned long)lp_n[c][k]);
+	fclose(f);
+}
+#define LP_FLUSH(_n) do { if (lp_cat >= 0) { lp_t[lp_cat][lp_key] += (_n) - lp_last; lp_n[lp_cat][lp_key]++; } } while (0)
+#define LP_ITER(c,k) do { uint32_t _n = stdl_bench_now(); if (!lp_reg) { lp_reg = 1; stdl_bench_on_finish(lp_dump); } LP_FLUSH(_n); lp_cat = (c); lp_key = (k); lp_last = _n; } while (0)
+#define LP_END() do { uint32_t _n = stdl_bench_now(); LP_FLUSH(_n); lp_cat = -1; } while (0)
+#define LP_KEY(k) (lp_key = (k))
+#else
+#define LP_ITER(c,k)
+#define LP_END()
+#define LP_KEY(k)
+#endif
+
 extern int32_t numenvsnds;
 uint8_t  actor_tog;
+
+#ifdef PORT_STDL
+/* The original RANDOMSCRAP, a call to EGS with seven random numbers among its
+   arguments. C leaves the order they are drawn in to the compiler: gcc
+   4.6 draws them last argument first, and gcc 13 with LTO, inlining EGS,
+   drew them in another, and the demos played differently from there.
+   Drawn here in gcc 4.6's order, any compiler plays them as it does. */
+short randomscrap(spritetype *s, short i)
+{
+	int32_t zv, ve, a, pn, z, y, x;
+
+	zv = -512-(TRAND&2047);
+	ve = (TRAND&63)+64;
+	a = TRAND&2047;
+	pn = SCRAP6+(TRAND&15);
+	z = s->z-(8<<8)-(TRAND&8191);
+	y = s->y+(TRAND&255)-128;
+	x = s->x+(TRAND&255)-128;
+	return EGS(s->sectnum,x,y,z,pn,-8,48,48,a,ve,zv,i,5);
+}
+#endif
 
 void updateinterpolations()  //Stick at beginning of domovethings
 {
@@ -67,9 +115,22 @@ void stopinterpolation(int32_t *posptr)
 		}
 }
 
+#ifdef PORT_STDL
+/* At a tic's own time (smoothratio 65536) every position is already its
+   current one, so neither the interpolation nor its undoing changes
+   anything: as the timedemo draws, and play whenever a frame comes a
+   whole tic or more after the last tic. */
+static int interp_on;
+#endif
+
 void dointerpolations(int32_t smoothratio)       //Stick at beginning of drawscreen
 {
 	int32_t i, j, odelta, ndelta;
+#ifdef PORT_STDL
+	interp_on = smoothratio != 65536;
+	if (!interp_on)
+		return;
+#endif
 
 	ndelta = 0; j = 0;
 	for(i=numinterpolations-1;i>=0;i--)
@@ -84,6 +145,10 @@ void dointerpolations(int32_t smoothratio)       //Stick at beginning of drawscr
 void restoreinterpolations()  //Stick at end of drawscreen
 {
 	int32_t i;
+#ifdef PORT_STDL
+	if (!interp_on)
+		return;
+#endif
 
 	for(i=numinterpolations-1;i>=0;i--) *curipos[i] = bakipos[i];
 }
@@ -909,6 +974,136 @@ void ms(short i)
     }
 }
 
+#ifdef PORT_STDL
+/* movefta's actor near the player (x < 30000), as the original loop has it: 1 if
+   that loop went straight on to the next actor (no shade). */
+static int movefta_near(short i, short p, int32_t x)
+{
+    int32_t px, py, sx, sy;
+    short j, psect, ssect;
+    spritetype *s = &sprite[i];
+
+    ssect = psect = s->sectnum;
+
+    hittype[i].timetosleep++;
+    if( hittype[i].timetosleep >= (x>>8) )
+    {
+        if(badguy(s))
+        {
+            px = ps[p].oposx+64-(TRAND&127);
+            py = ps[p].oposy+64-(TRAND&127);
+            /* Only whether (px,py) is in a sector counts here, which is
+               the same from any sector updatesector starts at; the
+               player's is near, where the actor's often has it search
+               every sector. (px,py) isn't looked for again from the
+               actor's: never -1 where the first was not. */
+            psect = ps[p].cursectnum;
+            updatesector(px,py,&psect);
+            if(psect == -1)
+                return 1;
+            sx = s->x+64-(TRAND&127);
+            sy = s->y+64-(TRAND&127);
+            j = cansee(sx,sy,s->z-(TRAND%(52<<8)),s->sectnum,px,py,ps[p].oposz-(TRAND%(32<<8)),ps[p].cursectnum);
+        }
+        else
+            j = cansee(s->x,s->y,s->z-((TRAND&31)<<8),s->sectnum,ps[p].oposx,ps[p].oposy,ps[p].oposz-((TRAND&31)<<8),ps[p].cursectnum);
+
+        if(j) switch(s->picnum)
+        {
+            case RUBBERCAN:
+            case EXPLODINGBARREL:
+            case WOODENHORSE:
+            case HORSEONSIDE:
+            case CANWITHSOMETHING:
+            case CANWITHSOMETHING2:
+            case CANWITHSOMETHING3:
+            case CANWITHSOMETHING4:
+            case FIREBARREL:
+            case FIREVASE:
+            case NUKEBARREL:
+            case NUKEBARRELDENTED:
+            case NUKEBARRELLEAKED:
+            case TRIPBOMB:
+                if (sector[s->sectnum].ceilingstat&1)
+                    s->shade = sector[s->sectnum].ceilingshade;
+                else s->shade = sector[s->sectnum].floorshade;
+
+                hittype[i].timetosleep = 0;
+                changespritestat(i,6);
+                break;
+            default:
+                hittype[i].timetosleep = 0;
+                check_fta_sounds(i);
+                changespritestat(i,1);
+                break;
+        }
+        else hittype[i].timetosleep = 0;
+    }
+    return 0;
+}
+
+/* The sleeping actors (statnum 2): each tic, those near the player may
+   wake, and a bad guy takes its sector's shade. With one player, the
+   loop that visits them all is kept small enough for the 68030's
+   instruction cache, the near ones' work out of it, and the player's
+   life tested once, as nothing here changes it. */
+void movefta(void)
+{
+    short i, nexti, p;
+    int32_t x, ox, oy, oz;
+    spritetype *s;
+    const sectortype *sc;
+
+    if (ud.multimode > 1)
+    {
+        for (i = headspritestat[2]; i >= 0; i = nexti)
+        {
+            nexti = nextspritestat[i];
+            s = &sprite[i];
+            LP_ITER(2, 0);
+            p = findplayer(s,&x);
+            if (sprite[ps[p].i].extra > 0)
+            {
+                if (x < 30000 && movefta_near(i, p, x))
+                    continue;
+                if (badguy(s))
+                {
+                    sc = &sector[s->sectnum];
+                    s->shade = (sc->ceilingstat&1) ? sc->ceilingshade : sc->floorshade;
+                }
+            }
+        }
+        LP_END();
+        return;
+    }
+
+    p = myconnectindex;
+    if (sprite[ps[p].i].extra <= 0)
+        return;
+    ox = ps[p].oposx;
+    oy = ps[p].oposy;
+    oz = ps[p].oposz + (28<<8);
+    for (i = headspritestat[2]; i >= 0; i = nexti)
+    {
+        nexti = nextspritestat[i];
+        s = &sprite[i];
+        LP_ITER(2, 0);
+        x = klabs(ox-s->x) + klabs(oy-s->y) + (klabs(oz-s->z)>>4);
+        if (x < 30000)
+        {
+            LP_KEY(1);
+            if (movefta_near(i, p, x))
+                continue;
+        }
+        if (badguy(s))
+        {
+            sc = &sector[s->sectnum];
+            s->shade = (sc->ceilingstat&1) ? sc->ceilingshade : sc->floorshade;
+        }
+    }
+    LP_END();
+}
+#else
 void movefta(void)
 {
     int32_t x, px, py, sx, sy;
@@ -921,7 +1116,9 @@ void movefta(void)
         nexti = nextspritestat[i];
 
         s = &sprite[i];
+        LP_ITER(2, 0);
         p = findplayer(s,&x);
+        if (sprite[ps[p].i].extra > 0 && x < 30000) LP_KEY(1);
 
         ssect = psect = s->sectnum;
 
@@ -1008,7 +1205,10 @@ void movefta(void)
         }
         i = nexti;
     }
+    LP_END();
 }
+
+#endif
 
 short ifhitsectors(short sectnum)
 {
@@ -1337,6 +1537,7 @@ void movefx(void)
     while(i >= 0)
     {
         s = &sprite[i];
+        LP_ITER(3, s->picnum);
 
         nexti = nextspritestat[i];
 
@@ -1382,6 +1583,14 @@ void movefx(void)
                 {
                     if( (soundm[s->lotag]&2) )
                     {
+#ifdef PORT_STDL
+                        /* the distance only where it is looked at: it
+                           has no side effects, and with no sound no
+                           voice is ever available */
+                        if (T1 == 0 && !FX_VoiceAvailable(soundpr[s->lotag]-1))
+                            x = 0x7fffffff;
+                        else
+#endif
                         x = dist(&sprite[ps[screenpeek].i],s);
                         if( x < ht && T1 == 0 && FX_VoiceAvailable(soundpr[s->lotag]-1) )
                         {
@@ -1425,6 +1634,7 @@ void movefx(void)
         BOLT:
         i = nexti;
     }
+    LP_END();
 }
 
 
@@ -1540,6 +1750,7 @@ void movestandables(void)
 
         t = &hittype[i].temp_data[0];
         s = &sprite[i];
+        LP_ITER(1, s->picnum);
         sect = s->sectnum;
 
         if( sect < 0 ) KILLIT(i);
@@ -1547,6 +1758,19 @@ void movestandables(void)
         hittype[i].bposx = s->x;
         hittype[i].bposy = s->y;
         hittype[i].bposz = s->z;
+
+#ifdef PORT_STDL
+        /* A SEENINE nothing has hit or set off, as most are each tic: all
+           its code below does is ifhitbyweapon's -1 (if it has a size) */
+        if (s->picnum == SEENINE && s->shade != -31 && s->shade != -32 &&
+            s->shade != -33 &&
+            (!s->xrepeat || hittype[i].extra < 0 || s->extra < 0))
+        {
+            if (s->xrepeat)
+                hittype[i].extra = -1;
+            goto BOLT;
+        }
+#endif
 
         IFWITHIN(CRANE,CRANE+3)
         {
@@ -2422,6 +2646,7 @@ void movestandables(void)
         BOLT:
         i = nexti;
     }
+    LP_END();
 }
 
 void bounce(short i)
@@ -3163,6 +3388,7 @@ void moveactors(void)
         nexti = nextspritestat[i];
 
         s = &sprite[i];
+        LP_ITER(4, s->picnum);
 
         sect = s->sectnum;
 
@@ -4402,7 +4628,7 @@ void moveactors(void)
 
         i = nexti;
     }
-
+    LP_END();
 }
 
 
@@ -4947,6 +5173,11 @@ void moveeffectors(void)   //STATNUM 3
     sectortype *sc;
     walltype *wal;
 
+#ifdef PORT_STDL
+    uint16_t inserted = insertedspritestat[3];
+    int any29 = 0;
+#endif
+
     fricxv = fricyv = 0;
 
     i = headspritestat[3];
@@ -4955,9 +5186,36 @@ void moveeffectors(void)   //STATNUM 3
         nexti = nextspritestat[i];
         s = &sprite[i];
 
+#ifdef PORT_STDL
+        /* Effectors with nothing to do this tic, as their cases below
+           find, go on without the rest of this set-up */
+        st = s->lotag;
+        t = &hittype[i].temp_data[0];
+        switch(st)
+        {
+            case 12:
+                if(t[0] != 1 && t[0] != 3 && t[3] != 1) goto BOLT;
+                break;
+            case 13:
+                if(!t[2]) goto BOLT;
+                break;
+            case 24:
+            case 34:
+                if(t[4]) goto BOLT;
+                break;
+            case 29:
+                any29 = 1;
+                break;
+            case 31:
+            case 32:
+                if(t[0] != 1) goto BOLT;
+                break;
+        }
+#endif
         sc = &sector[s->sectnum];
         st = s->lotag;
         sh = s->hitag;
+        LP_ITER(0, st & 1023);
 
         t = &hittype[i].temp_data[0];
 
@@ -7159,8 +7417,14 @@ void moveeffectors(void)   //STATNUM 3
         BOLT:
         i = nexti;
     }
+    LP_END();
 
          //Sloped sin-wave floors!
+#ifdef PORT_STDL
+     /* Only an effector with lotag 29 needs this: the loop above met
+        none, and none came into the list (no code makes one later) */
+     if(any29 || insertedspritestat[3] != inserted)
+#endif
      for(i=headspritestat[3];i>=0;i=nextspritestat[i])
      {
           s = &sprite[i];

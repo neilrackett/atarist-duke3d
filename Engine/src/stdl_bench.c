@@ -33,6 +33,7 @@
 uint32_t stdl_bench_acc[4];
 int32_t stdl_bench_tics;
 int32_t stdl_bench_check;
+int32_t stdl_bench_nodraw;
 int32_t stdl_bench_maxframes;
 int32_t stdl_bench_hold;
 int32_t stdl_bench_screencheck;
@@ -193,6 +194,19 @@ static void write_hashes(const char *name, const uint32_t *h, uint32_t n)
 
 void (*stdl_bench_extra)(char *buf, int size);
 
+static void (*bench_on_finish[4])(void);
+
+void stdl_bench_on_finish(void (*fn)(void))
+{
+	int i;
+	for (i = 0; i < 4; i++)
+		if (bench_on_finish[i] == NULL || bench_on_finish[i] == fn)
+		{
+			bench_on_finish[i] = fn;
+			return;
+		}
+}
+
 void stdl_bench_finish(const char *why)
 {
 	uint32_t total = stdl_bench_now() - td_t0;
@@ -210,6 +224,11 @@ void stdl_bench_finish(const char *why)
 	bench_ms(so, other, td_frames);
 	bench_ms(ss, total, 1000);
 
+	{
+		int i;
+		for (i = 0; i < 4 && bench_on_finish[i] != NULL; i++)
+			bench_on_finish[i]();
+	}
 	if (stdl_bench_dump == 1)
 		dump_frame();
 	/* the hashes first: a script waiting for BENCH.LOG's line may end

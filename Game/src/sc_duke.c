@@ -1448,17 +1448,25 @@ static void merge(void)
 				uint16_t *d = (uint16_t *)(page + y * (long)scr->stride +
 				                           k * 16);
 				uint16_t mask = 0;
+				uint32_t m2, *dl = (uint32_t *)d;
+				const uint32_t *cl = (const uint32_t *)cv;
 				for (p = 0; p < 16; p++)
 					mask = (uint16_t)((mask << 1) | (c[p] != 255));
 				if (!mask)
 					continue;
-				for (p = 0; p < 8; p++)
-					d[p] = (uint16_t)((d[p] & ~mask) | (cv[p] & mask));
+				/* two planes a long; and the copy to the second line
+				   spelt out, as gcc 13 makes a loop of it a call to
+				   memcpy, a group at a time */
+				m2 = mask * 0x10001UL;
+				for (p = 0; p < 4; p++)
+					dl[p] = (dl[p] & ~m2) | (cl[p] & m2);
 				if (two)
 				{
-					uint16_t *d2 = (uint16_t *)((uint8_t *)d + two);
-					for (p = 0; p < 8; p++)
-						d2[p] = d[p];
+					uint32_t *d2 = (uint32_t *)((uint8_t *)d + two);
+					d2[0] = dl[0];
+					d2[1] = dl[1];
+					d2[2] = dl[2];
+					d2[3] = dl[3];
 				}
 			}
 			g = e;

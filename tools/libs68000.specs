@@ -1,0 +1,3 @@
+*multilib_matches:
+march=68000 mcpu=68000;
+

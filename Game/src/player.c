@@ -1438,7 +1438,15 @@ void displayweapon(short snum)
 					else pal = sector[p->cursectnum].floorpal;
 
 					weapon_xoffset -= sintable[(768+((*kb)<<7))&2047]>>11;
+#ifdef PORT_STDL
+					/* The original masked inside the brackets, reading
+					   past the table's end from (*kb) 10 on: whatever the
+					   linker put after it moved the gun, differently in
+					   each build. Masked as the line above. */
+					gun_pos += sintable[(768+((*kb)<<7))&2047]>>11;
+#else
 					gun_pos += sintable[(768+(((*kb)<<7)&2047))]>>11;
+#endif
 
 					if(*kb > 0)
 					{

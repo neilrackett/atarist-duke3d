@@ -2091,11 +2091,32 @@ void parseifelse(int32_t condition)
 
 // int32_t *it = 0x00589a04;
 
+#ifdef LOGIC_PROF
+#include <stdio.h>
+#include <stdlib.h>
+#include "stdl_bench.h"
+static uint32_t cp_n[256]; static int cp_reg;
+static void cp_dump(void)
+{
+	FILE *f = fopen("CONPROF.TXT", "w"); int k;
+	if (!f) return;
+	for (k = 0; k < 256; k++) if (cp_n[k]) fprintf(f, "%d %lu\n", k, (unsigned long)cp_n[k]);
+	fclose(f);
+}
+#endif
+#ifdef PORT_STDL
+static uint8_t __attribute__((noinline)) parse_all(void)
+#else
 uint8_t  parse(void)
+#endif
 {
     int32_t j, l, s;
 
     if(killit_flag) return 1;
+#if defined(LOGIC_PROF) && !defined(PORT_STDL)
+    if (!cp_reg) { cp_reg = 1; stdl_bench_on_finish(cp_dump); }
+    cp_n[*insptr & 255]++;
+#endif
 
 //    if(*it == 1668249134L) gameexit("\nERR");
 
@@ -3167,6 +3188,110 @@ uint8_t  parse(void)
     }
     return 0;
 }
+
+#ifdef PORT_STDL
+/* parseifelse, for parse below to inline */
+static inline void parse_if(int32_t condition)
+{
+    if( condition )
+    {
+        insptr+=2;
+        parse();
+    }
+    else
+    {
+        insptr = decodescriptptr(*(insptr+1));
+        if(*insptr == 10)
+        {
+            insptr+=2;
+            parse();
+        }
+    }
+}
+
+/* The CON commands the actors run most, as the original switch has them,
+   ahead of that switch (parse_all) for the rest: a call to this saves two
+   registers where parse_all's saves ten, and its ifs don't call out. */
+uint8_t  parse(void)
+{
+    if(killit_flag) return 1;
+#ifdef LOGIC_PROF
+    if (!cp_reg) { cp_reg = 1; stdl_bench_on_finish(cp_dump); }
+    cp_n[*insptr & 255]++;
+#endif
+
+    switch(*insptr)
+    {
+        case 3:
+            insptr++;
+            parse_if( rnd(*insptr));
+            break;
+        case 4:
+        case 12:
+        case 18:
+            return 1;
+        case 6:
+            parse_if(ifhitbyweapon(g_i) >= 0);
+            break;
+        case 8:
+            insptr++;
+            parse_if(g_x < *insptr);
+            if(g_x > MAXSLEEPDIST && hittype[g_i].timetosleep == 0)
+                hittype[g_i].timetosleep = SLEEPTIME;
+            break;
+        case 10:
+            insptr = decodescriptptr(*(insptr + 1));
+            break;
+        case 17:
+            {
+                int32_t *tempscrptr;
+
+                tempscrptr = insptr+2;
+
+                insptr = decodescriptptr(*(insptr + 1));
+                while(1) if(parse()) break;
+                insptr = tempscrptr;
+            }
+            break;
+        case 21:
+            insptr++;
+            parse_if(g_t[5] == *insptr);
+            break;
+        case 27:
+            parse_if( ifsquished(g_i, g_p) == 1);
+            break;
+        case 29:
+            insptr++;
+            while(1) if(parse()) break;
+            break;
+        case 30:
+            insptr++;
+            return 1;
+        case 34:
+            insptr++;
+            parse_if(g_t[4] == *insptr);
+            break;
+        case 35:
+            insptr++;
+            parse_if(g_t[2] >= *insptr);
+            break;
+        case 41:
+            insptr++;
+            parse_if(g_t[1] == *insptr);
+            break;
+        case 44:
+            parse_if( sector[g_sp->sectnum].lotag == 2);
+            break;
+        case 46:
+            insptr++;
+            parse_if(g_t[0] >= *insptr);
+            break;
+        default:
+            return parse_all();
+    }
+    return 0;
+}
+#endif
 
 void execute(short i,short p,int32_t x)
 {

@@ -10,7 +10,15 @@ Accelerator for a SidecarTridge Multi-device that draws the 3D view
 ```sh
 STCMD_NO_TTY=1 stcmd make -f Makefile.atari              # dist/DUKE3D.TOS, TT and Falcon (68030)
 STCMD_NO_TTY=1 stcmd make -f Makefile.atari MACHINE=st   # dist/DUKE3DST.TOS, any ST (68000)
+tools/pgo.sh                                             # dist/DUKE3DP.TOS, TT and Falcon, gcc 13 + LTO + PGO
 ```
+
+`DUKE3DP.TOS` is the faster program for a TT or a Falcon ("How fast"
+and "The game logic", below). `tools/pgo.sh` builds it with gcc 13 (the toolkit's
+`m68k-atari-mintelf`), records a profile as it plays DEMO1 and DEMO2 in
+Hatari, and with the Duke3D Accelerator in EmuMD, and builds it again
+with that. `DUKE3D.TOS`, from gcc 4.6, is the reference the checks below
+compare with.
 
 Put `DUKE3D.GRP` beside the program. Arguments go on the command line or
 in `DUKEARGS.TXT`. The port's own start with `+`:
@@ -21,9 +29,13 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 | `+nosidecart`, `+scsync` | leave the Duke3D Accelerator alone; wait for each of its frames |
 | `+scchunky`, `+scsmall=N` | on a TT or a Falcon, send the accelerator's view as pixels, as on an ST; draw pictures of at most N pixels over its view on the Atari (2,400; 0 for none) |
 | `+bench=N`, `+frames=N`, `+check`, `+dump=N` | the timedemo: a demo (`/dDEMO3.DMO`) played N tics a frame, the times to `BENCH.LOG` |
+| `+nodraw`, `+state=N` | the timedemo draws nothing, for the logic's time alone; the state `+check` hashes, after tic N, as text in `STATE.TXT` |
 
 `tools/hatari_bench.sh` runs a timedemo in Hatari, and
 `tools/emumd_bench.sh` the same with the Duke3D Accelerator, in EmuMD.
+`tools/logic_bench.sh NAME base` times the game logic alone, all three
+demos with `+nodraw +check`, and says whether each played the same game
+as the run named `base`.
 In play, outside the timedemo, `BENCH.LOG` gets a line every 64 frames
 (or 10 s): the frame's time, its tics and their logic, so a real
 machine can be timed as it plays (`/v1 /l1` starts E1L1).
@@ -35,33 +47,48 @@ The shareware `DEMO3.DMO`'s first 120 frames, one tic a frame, in Hatari
 
 | | full detail | low detail | with the Duke3D Accelerator |
 | --- | --- | --- | --- |
-| TT, 32 MHz, TT-RAM | 209.1 (4.8) | 167.6 (6.0) | 51.2 (19.5) |
-| Falcon, 16 MHz, no fast RAM | | 424.3 (2.4) | 121.5 (8.2) |
-| STE, 8 MHz | | 5,985 (0.17) | 2,191 (0.46) |
+| TT, 32 MHz, TT-RAM | 207.2 (4.8) | 165.0 (6.1) | 44.0 (22.7) |
+| TT, `DUKE3DP.TOS` | 195.0 (5.1) | 159.3 (6.3) | 42.9 (23.3) |
+| Falcon, 16 MHz, no fast RAM | | 417.7 (2.4) | 103.5 (9.7) |
+| Falcon, `DUKE3DP.TOS` | | 411.7 (2.4) | 106.6 (9.4) |
+| STE, 8 MHz | | 5,935 (0.17) | 2,139 (0.47) |
 
 The accelerator's times are from EmuMD, whose RP2040 takes no time: on
 real hardware the RP2040 draws a frame while the Atari runs the next, so
 its time is hidden unless it is the longer.
 
+On a Falcon with the accelerator, `DUKE3DP.TOS` is 1 to 2% faster over
+DEMO2 and DEMO3 whole (110.8 and 84.7 ms a frame, against 112.2 and
+86.2) and 8% in play ("In play", below), but 3% slower in these 120
+frames, where the Atari draws more small pictures over the view. A
+Falcon runs its code from ST-RAM at 16 MHz, where the loops PGO unrolls
+cost more in cache misses than on a TT: gcc 13's merging of those
+pictures (below) takes 9.8 ms a frame there, gcc 4.6's 7.9. The merge
+goes two planes to a long, and copies a group to the doubled line as
+four longs, where gcc 13 had made a call to `memcpy` of each group.
+
 On a TT or a Falcon, the accelerator sends the view as the screen's own
 8 planes, and the Atari copies them to the screen with no conversion
-([sidecart/README.md](../sidecart/README.md)). A TT's frame is then the
-game's logic (12.3 ms a tic), the frame's records and `animatesprites`
-(7.6 ms), the copy of the planes (8.9 ms), marking the small pictures
-it draws over the view and laying them over the planes (5.2 ms), the
-status bar and the rest of `displayrest` (5.2 ms), and the rest of its
-work. Sending the
-view as pixels for the Atari to convert, as before (`+scchunky`), took
-78.3 ms a frame. An ST's 16 colours have no room for the planes' 256,
-so an ST still converts.
+([sidecart/README.md](../sidecart/README.md)). A TT's frame is then:
+- the game's logic, 10.7 ms a tic (10.2 in `DUKE3DP.TOS`);
+- the frame's records and `animatesprites`, 7.0 ms;
+- the copy of the planes, 8.9 ms;
+- marking the small pictures it draws over the view and laying them
+  over the planes, 4.8 ms;
+- the status bar and the rest of `displayrest`, 5.2 ms;
+- and the rest of its work.
+
+Sending the view as pixels for the Atari to convert, as before
+(`+scchunky`), took 78.3 ms a frame. An ST's 16 colours have no room
+for the planes' 256, so an ST still converts.
 
 The whole demos on a TT with the accelerator:
 
-| | as pixels (`+scchunky`) | as planes |
-| --- | --- | --- |
-| `DEMO1.DMO`, 2,164 frames, 1,411 of them tilted | 116.5 (8.6) | 45.6 (21.9) |
-| `DEMO2.DMO`, 1,952 frames | 85.7 (11.7) | 48.9 (20.5) |
-| `DEMO3.DMO`, 1,582 frames | | 38.6 (25.9) |
+| | as pixels (`+scchunky`), before "The game logic" | as planes | as planes, `DUKE3DP.TOS` |
+| --- | --- | --- | --- |
+| `DEMO1.DMO`, 2,164 frames, 1,411 of them tilted | 116.5 (8.6) | 42.0 (23.8) | 41.2 (24.3) |
+| `DEMO2.DMO`, 1,952 frames | 85.7 (11.7) | 45.8 (21.8) | 43.8 (22.8) |
+| `DEMO3.DMO`, 1,582 frames | | 36.8 (27.2) | 34.9 (28.7) |
 
 DEMO1's player dies two thirds of the way through, and a dead player's
 view is tilted: the RP2040 turns that onto its view too.
@@ -80,24 +107,25 @@ draws:
   nothing, so it is called about once a frame and the game runs one tic
   a frame. Where a frame takes longer than 1/30 s, the game slows down
   rather than dropping frames, and plays as the timedemo does. In
-  Hatari, standing in E1L1: the TT draws 35.9 frames a second at the
-  game's full speed; the Falcon 15.0, at half of it.
+  Hatari, standing in E1L1: the TT draws 38.5 frames a second at the
+  game's full speed (42.1 with `DUKE3DP.TOS`); the Falcon 16.7, the
+  game at 56% of its speed (18.1, 60%).
 
 A real TT is slower than Hatari's. STDL's CPUCHK, from a real machine,
 says 2.27 times as long. The Quake Accelerator's TT port took about 1.45
 times as long on a real TT as in EmuMD. So with the accelerator a real
-TT would play at about 9 to 18 frames a second, as the demos run, with
-the game at 30 to 60% of its speed.
+TT would play at about 10 to 20 frames a second, as the demos run, with
+the game at a third to two thirds of its speed.
 
-Keeping time instead would cost frames: the logic is 12 to 19 ms a tic
-in Hatari, 18 to 43 ms on a real TT, so a busy scene might not keep up
-with 30 tics a second at all.
+Keeping time instead would cost frames: the logic is 10.7 to 15.4 ms a
+tic in Hatari (`DUKE3DP.TOS`), 15 to 35 ms on a real TT, so a busy
+scene might not keep up with 30 tics a second at all.
 
 - **Standalone**, a real TT plays at 2 to 3 frames a second in low
   detail.
 - **With the Duke3D Accelerator**, the Atari's part of a frame besides
   the logic is 40 to 70% less than it was, and the logic is now a
-  quarter to two fifths of a frame.
+  quarter to a third of a frame.
 - **An ST runs the game, but can't play it.** It needs 4 MB: with 2 MB
   TOS says there is not enough memory. With 4 MB, 192 KB is left for the
   art cache, so it loads tiles from the disk as it goes. In Hatari's
@@ -112,6 +140,79 @@ with 30 tics a second at all.
 No real Falcon has been timed: Hatari's Falcon is its TT at half the
 clock.
 
+## The game logic
+
+`tools/logic_bench.sh` plays the three demos whole with nothing drawn,
+hashing the game's state after every tic: each change below plays the
+same game as before it, tic for tic, in all three. In Hatari's TT, ms a
+tic:
+
+| | DEMO1 | DEMO2 | DEMO3 |
+| --- | --- | --- | --- |
+| before | 14.92 | 19.05 | 12.70 |
+| sleeping actors, SEENINEs, sound sprites | 12.69 | 18.12 | 12.11 |
+| + the CON's commonest commands | 12.28 | 17.41 | 11.88 |
+| + idle effectors: `DUKE3D.TOS` | 11.89 | 16.91 | 11.48 |
+| the same built with gcc 13 | 12.19 | 17.14 | 11.93 |
+| gcc 13 + LTO | 12.25 | 17.27 | 11.97 |
+| gcc 13 + LTO + PGO: `DUKE3DP.TOS` | 10.69 | 15.44 | 10.71 |
+
+- **Sleeping actors** (`movefta`, 60 to 180 a tic): the loop over them
+  for one player is small enough for the 68030's 256-byte instruction
+  cache, and an actor near the player goes to a function of its own.
+- **SEENINEs** (the 115 to 143 a tic sitting unlit) with nothing to do
+  go straight on, and a sound sprite (`MUSICANDSFX`) works out its
+  distance only when it could start its sound.
+- **The CON interpreter:** `parse()`, run 170 to 380 times a tic, saved
+  ten registers at every call. The 16 commands the actors run most now
+  come first, in a function that saves two, and inline their ifs; the
+  rest go on to the original switch.
+- **Effectors:** lights (SE12), SE13s, conveyors switched off (SE24, 34)
+  and drop floors (SE31, 32) with nothing to do this tic go on before
+  the loop's set-up. The second walk over every effector, for sine-wave
+  floors (SE29), is skipped where the first met none and none came in
+  (`insertspritestat` counts them): DEMO2 has 222 effectors.
+- **Interpolation** is skipped at a tic's own time (smoothratio 65536),
+  where it changes nothing: as the timedemo draws, and play whenever a
+  frame comes a tic or more after the last. About 1 ms a frame.
+- **gcc 13, LTO and PGO** (`tools/pgo.sh`): gcc 13 alone is 1 to 4%
+  slower than gcc 4.6 and with LTO 2 to 4% slower, but trained on DEMO1
+  and DEMO2 it is 9 to 10% faster there, and 6.7% in DEMO3, which it
+  never saw. Its drawn frames are gcc 4.6's, every one, and its frame
+  2.7% shorter: DEMO3 whole, low detail, 164.5 ms against 160.1. It is
+  linked against the toolkit's 68000 libraries, as gcc 4.6's build is:
+  any 68030 flag picks its 68020-60 ones, which are built for an FPU
+  and stop on a Falcon without one (`tools/libs68000.specs`).
+
+Two places in 3D Realms' code where the compiler chose what the game did:
+- **`RANDOMSCRAP`** passes seven random numbers to `EGS` as arguments,
+  and C leaves their order to the compiler. gcc 13 with LTO, inlining
+  `EGS`, drew them in another order than gcc 4.6, and DEMO3 played
+  differently from tic 208. They are drawn in gcc 4.6's order now
+  (`randomscrap`, actors.c). Some 25 other calls draw two or more
+  random numbers in their arguments; all three demos play the same
+  under every build above.
+- **The RPG's recoil** read `sintable` up to 640 entries past its end
+  in five frames of each reload, and moved the gun by whatever the
+  linker put there: nothing in gcc 4.6's build, a pixel in gcc 13's. It
+  wraps now, as the line beside it does.
+
+`+state=N` writes the state the hash covers after tic N to `STATE.TXT`:
+two builds' at the first tic where their hashes part show what parted.
+Built with `EXTRA_CFLAGS=-DLOGIC_PROF`, the timedemo also writes each
+actor's, effector's and sprite type's time to `LOGPROF.TXT` and each CON
+command's count to `CONPROF.TXT`.
+
+Tried and not kept:
+- **Collision.** `getzrange` and `clipmove` take 2.5 to 3.3 ms a tic
+  between them, but spread over their loops, which mostly wait on
+  memory as they walk the sprites and walls round an actor (about 90
+  cycles a sprite in `getzrange`). Hand-written, they might give a few
+  tenths of a millisecond: not worth the risk.
+- **Approximations** that change the game, such as actors sleeping
+  more or coarser collision. The demos, and the checks above, depend on
+  the game playing as the original does.
+
 ## The realistic limit
 
 What was done for the TT's own speed, each measured in the timedemo:
@@ -120,13 +221,15 @@ What was done for the TT's own speed, each measured in the timedemo:
 - slope floors in integers;
 - the structs packed as the 68030 reads them best;
 - the CON interpreter's and `badguy`'s lookups made tables;
-- low detail.
+- low detail;
+- the game logic's idle work skipped, and gcc 13 with LTO and PGO ("The
+  game logic").
 
 With the accelerator, the Atari no longer draws or converts the view.
 What is left of its frame:
-- **Logic:** 12 to 19 ms a tic in Hatari, across the actors, effectors,
-  clipping and the CON interpreter, a quarter to two fifths of a
-  frame.
+- **Logic:** 10.7 to 15.4 ms a tic in Hatari with `DUKE3DP.TOS` (11.5
+  to 16.9 with gcc 4.6), across the actors, effectors, clipping and
+  the CON interpreter, a quarter to a third of a frame.
 - **The copy:** 64,000 bytes of planes a frame into ST-RAM, 8.9 ms,
   already in `movem.l` runs.
 - **The text:** the small pictures the Atari draws sharp, 2 to 5 ms a
@@ -138,9 +241,13 @@ Taking the logic off the Atari means the game itself on the RP2040, as
 MD/DOOM runs Doom. Duke's state (4,096 sprites, 8,192 walls, its CON
 code and actors) is several times the RP2040's RAM, which is why the
 accelerator draws and the Atari plays. So the drawing is close to as
-cheap as this design makes it: the logic is the limit, and making it
-faster is the next step for play on a real TT. On an ST, the logic alone
-is several times too slow, whatever draws the view.
+cheap as this design makes it, and the logic is the limit. "The game
+logic" takes 16 to 28% off it without changing the game (10 to 20% with
+gcc 4.6). What is left
+is spread thin over collision, the effectors and the actors' CON code,
+much of it waiting on memory, so more would mean changing how the game
+plays, which the demos and the checks rule out. On an ST, the logic
+alone is several times too slow, whatever draws the view.
 
 ## Known limits
 
