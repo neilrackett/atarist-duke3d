@@ -42,8 +42,9 @@ machine can be timed as it plays (`/v1 /l1` starts E1L1).
 
 ## How fast
 
-The shareware `DEMO3.DMO`'s first 120 frames, one tic a frame, in Hatari
-2.6 (cycle-exact, EmuTOS 1.4), in ms a frame and frames a second:
+The shareware `DEMO3.DMO`'s first 120 frames (30 on an STE and a Mega
+STE, from `DUKE3DST.TOS`), one tic a frame, in Hatari 2.6 (cycle-exact,
+EmuTOS 1.4), in ms a frame and frames a second:
 
 | | full detail | low detail | with the Duke3D Accelerator |
 | --- | --- | --- | --- |
@@ -52,6 +53,7 @@ The shareware `DEMO3.DMO`'s first 120 frames, one tic a frame, in Hatari
 | Falcon, 16 MHz, no fast RAM | | 417.4 (2.4) | 103.4 (9.7) |
 | Falcon, `DUKE3DP.TOS` | | 411.4 (2.4) | 105.6 (9.5) |
 | STE, 8 MHz | | 5,935 (0.17) | 2,139 (0.47) |
+| Mega STE, 16 MHz with its cache | | 3,314 (0.30) | 1,182 (0.85) |
 
 The accelerator's times are from EmuMD, whose RP2040 takes no time: on
 real hardware the RP2040 draws a frame while the Atari runs the next, so
