@@ -44,7 +44,6 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #include <time.h>
 
 char  *mymembuf;
-uint8_t  MusicPtr[72000];
 
 
 crc32_t crc32lookup[] = {

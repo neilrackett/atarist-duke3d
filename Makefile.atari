@@ -199,6 +199,14 @@ endif
 # any optimisation level; it runs once, at start-up.
 $(OBJDIR)/Game/src/rts.o: CFLAGS += -O0
 
+# An ST's RAM (most have 4MB, and what the program leaves is the art
+# cache): the menus, the configuration and a level's loading, which a
+# frame of play never runs, for size, 23KB less.
+ifeq ($(MACHINE),st)
+COLD_OBJS = $(addprefix $(OBJDIR)/Game/src/,menues.o premap.o config.o console.o scriplib.o)
+$(COLD_OBJS): CFLAGS += -Os
+endif
+
 # GAME_CFLAGS: extra flags for the game's C only, for comparisons.
 $(OBJDIR)/Game/src/%.o: CFLAGS += $(GAME_CFLAGS)
 

@@ -59,9 +59,7 @@ typedef struct grpSet_s{
 static grpSet_t grpSet;
 
 
-#ifdef PORT_STDL
-uint8_t         crcBuffer[ 1 << 15]     ;
-#else
+#ifndef PORT_STDL
 uint8_t         crcBuffer[ 1 << 20]     ;
 #endif
 int32_t initgroupfile(const char  *filename)
@@ -164,8 +162,19 @@ int32_t initgroupfile(const char  *filename)
 	case 44348015: archive->crc32 = 0xF514A6AC; break; /* Plutonium 1.4 */
 	case 44356548: archive->crc32 = 0xFD3DCFF1; break; /* Atomic 1.5 */
 	default:
-		while((j=read(archive->fileDescriptor, crcBuffer, sizeof(crcBuffer)))){
-			archive->crc32 = crc32_update(crcBuffer,j,archive->crc32);
+		{
+			/* a GRP not known: its CRC read through 32K borrowed for it,
+			   not kept for the game's run (an ST's 4MB is the art
+			   cache's) */
+			uint8_t small[512], *crcBuffer = malloc(1 << 15);
+			const int32_t size = crcBuffer != NULL ? 1 << 15 : sizeof(small);
+			if (crcBuffer == NULL)
+				crcBuffer = small;
+			while((j=read(archive->fileDescriptor, crcBuffer, size))){
+				archive->crc32 = crc32_update(crcBuffer,j,archive->crc32);
+			}
+			if (crcBuffer != small)
+				free(crcBuffer);
 		}
 		break;
 	}

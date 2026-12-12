@@ -3368,9 +3368,22 @@ void displayrooms(short snum,int32_t smoothratio)
                     sc_tilt = 1, tiltshift = 1;
 #endif
 
-                tiles[MAXTILES-2].lock = 255;
-                if (tiles[MAXTILES-2].data == NULL)
-                    allocache(&tiles[MAXTILES-2].data,320L*320L,&tiles[MAXTILES-2].lock);
+                {
+                    /* only as big as this tilt needs: at half size, a
+                       quarter of the 100KB (an ST's cache, on a 4MB
+                       machine, is a few hundred KB) */
+                    static int32_t tiltbytes;
+                    int32_t need = (320L>>tiltshift)*(320L>>tiltshift);
+
+                    if (tiles[MAXTILES-2].data != NULL && tiltbytes < need)
+                        suckcache((int32_t *)tiles[MAXTILES-2].data);
+                    tiles[MAXTILES-2].lock = 255;
+                    if (tiles[MAXTILES-2].data == NULL)
+                    {
+                        allocache(&tiles[MAXTILES-2].data,need,&tiles[MAXTILES-2].lock);
+                        tiltbytes = need;
+                    }
+                }
                 if ((tang&1023) == 0)
                     setviewtotile(MAXTILES-2,200L>>tiltshift,320L>>tiltshift);
                 else

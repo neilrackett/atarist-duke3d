@@ -44,7 +44,14 @@
  *           without first calling initcache.
  */
 
+/* An ST's cache (a few hundred KB on a 4MB machine) holds a hundred or
+   so objects: 9216 entries were 110KB of its RAM. With every entry in
+   use, a new object takes the space left over with it (allocache). */
+#if defined(__m68k__) && !defined(M68K_020)
+#define MAXCACHEOBJECTS 2048
+#else
 #define MAXCACHEOBJECTS 9216
+#endif
 
 static int32_t cachesize = 0;
 int32_t cachecount = 0;
@@ -143,17 +150,13 @@ void allocache (uint8_t** newhandle, int32_t newbytes, uint8_t  *newlockptr)
 	if (sucklen <= 0) return;
 
 	bestz++;
-	if (bestz == cacnum)
-	{
-		cacnum++; if (cacnum > MAXCACHEOBJECTS) reportandexit("Too many objects in cache! (cacnum > MAXCACHEOBJECTS)\n");
-		cac[bestz].leng = sucklen;
-		cac[bestz].lock = &zerochar;
-		return;
-	}
+	if ((bestz < cacnum) && (*cac[bestz].lock == 0)) { cac[bestz].leng += sucklen; return; }
 
-	if (*cac[bestz].lock == 0) { cac[bestz].leng += sucklen; return; }
+		/* No entry left for the space: the new object takes it, and
+		   gives it back when it goes */
+	if (cacnum >= MAXCACHEOBJECTS) { cac[bestz-1].leng += sucklen; return; }
 
-	cacnum++; if (cacnum > MAXCACHEOBJECTS) reportandexit("Too many objects in cache! (cacnum > MAXCACHEOBJECTS)\n");
+	cacnum++;
 	for(z=cacnum-1;z>bestz;z--) cac[z] = cac[z-1];
 	cac[bestz].leng = sucklen;
 	cac[bestz].lock = &zerochar;

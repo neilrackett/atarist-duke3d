@@ -287,6 +287,22 @@ int loadpics(char  *filename, char * gamedir)
         if (cachesize < 65536) return(-1);
     }
 #ifdef PORT_STDL
+    /* and back up to within 4KB of what there is: a 4MB ST's cache is a
+       few hundred KB, of which the 64KB steps could leave 60 out */
+    if (cachesize < max(artsize,1048576))
+    {
+        int32_t step;
+        uint8_t *more;
+
+        for (step = 32768; step >= 4096; step >>= 1)
+        {
+            free(pic);
+            if ((more = (uint8_t *)malloc(cachesize + step)) != NULL)
+                pic = more, cachesize += step;
+            else if ((pic = (uint8_t *)malloc(cachesize)) == NULL)
+                return(-1);
+        }
+    }
     free(reserve);
     printf("Art cache %ld bytes\n", (long)cachesize);
 #endif

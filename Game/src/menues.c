@@ -4578,6 +4578,14 @@ void playanm(char  *fn,uint8_t  t)
 
     length = kfilelength(handle);
 
+    /* the whole film goes into the art cache: none where it is the larger
+       (a 4MB ST's cache is a few hundred KB, the full game's films more) */
+    if (length + (int32_t)sizeof(anim_t) > cachesize)
+    {
+        kclose(handle);
+        return;
+    }
+
     tiles[MAXTILES-3-t].lock = 219+t;
 
     if(anim == 0 || lastanimhack != (MAXTILES-3-t))
