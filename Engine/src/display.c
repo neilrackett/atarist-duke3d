@@ -1403,8 +1403,21 @@ void VBE_setPalette(uint8_t  *palettebuffer)
 	/* the same palette again, as Duke sets it every frame an explosion is
 	   in sight: nothing changes, where on an ST a change is a new 16 and
 	   STDL's pass over the palette, 18 ms a time on a Mega STE */
-	if (pal_known && !memcmp(pal_last, palettebuffer, sizeof(pal_last)))
-		return;
+	if (pal_known)
+	{
+		/* a long at a time where it can be (mintlib's memcmp goes a byte
+		   at a time: 3 ms on a Mega STE) */
+		if (((uintptr_t)palettebuffer & 1) == 0)
+		{
+			const uint32_t *p = (const uint32_t *)palettebuffer;
+			for (i = 0; i < 256 && p[i] == pal_last[i]; i++)
+				;
+			if (i == 256)
+				return;
+		}
+		else if (!memcmp(pal_last, palettebuffer, sizeof(pal_last)))
+			return;
+	}
 	memcpy(pal_last, palettebuffer, sizeof(pal_last));
 	pal_known = 1;
 #if defined(SIDECART) && !defined(M68K_020)
