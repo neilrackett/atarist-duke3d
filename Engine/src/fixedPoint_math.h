@@ -58,6 +58,16 @@ static inline int32_t sqr (int32_t input1) { return input1*input1; }
    (m68000_math.S) 150 to 350 for the same results. */
 int64_t m68k_smul64(int32_t a, int32_t b);
 int32_t m68k_div64(int64_t n, int32_t d);
+
+/* Both factors in 16 bits (signed): their product in one muls.w, inline,
+   where m68k_smul64's call costs some 300 cycles, most of them the call.
+   gcc 4.6 calls __mulsi3 for a 16 by 16 multiply. */
+#define M68K_FITS16(v)	((int32_t)(int16_t)(v) == (v))
+static inline int32_t m68k_muls16(int32_t a, int32_t b)
+{
+	__asm__ ("muls.w %1,%0" : "+d" (a) : "d" (b) : "cc");
+	return a;
+}
 #endif
 
 /* internal use:32x32 = 64bit */
@@ -117,10 +127,30 @@ static inline int scaleup(int32_t input1, int32_t input2, int32_t input3)
 }
 static inline int mulscale (int32_t input1, int32_t input2, int32_t input3)
 {
+#ifdef M68K_FITS16
+	/* the product in 31 bits: a long's shift gives the 64 bits' */
+	if (M68K_FITS16(input1) && M68K_FITS16(input2))
+	{
+		int32_t p = m68k_muls16(input1, input2);
+		return input3 < 32 ? p >> input3 : p >> 31;
+	}
+#endif
 	return (int)(mul32_64(input1,input2)>>input3);
 }
 static inline int dmulscale  (int32_t input1, int32_t input2, int32_t input3,int32_t input4,int32_t input5)
 {
+#ifdef M68K_FITS16
+	/* the sum in a long but for 2^31, -32768 squared twice, which the
+	   long can't hold and the 64 bits take */
+	if (M68K_FITS16(input1) && M68K_FITS16(input2) &&
+	    M68K_FITS16(input3) && M68K_FITS16(input4))
+	{
+		uint32_t s = (uint32_t)m68k_muls16(input1, input2) +
+		             (uint32_t)m68k_muls16(input3, input4);
+		if (s != 0x80000000UL)
+			return input5 < 32 ? (int32_t)s >> input5 : (int32_t)s >> 31;
+	}
+#endif
 	return (int)((mul32_64(input1,input2) + mul32_64(input3,input4))>>input5);
 }
 static inline int tmulscale(int32_t i1, int32_t i2, int32_t i3, int32_t i4, int32_t i5, int32_t i6,int32_t shift)

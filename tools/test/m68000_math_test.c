@@ -6,12 +6,15 @@
  * Description: Engine/src/m68000_math.S against libgcc's C, on a 68000:
  * edge cases, 200,000 random multiplies and divides, then 100,000 divides
  * by divisors past 16 bits, and its __mulsi3 (which this program's own
- * 32-bit multiplies call) against 16-bit multiplies. tools/test/m68000_math.sh
- * builds it and runs it in Hatari; it writes MATHTEST.LOG.
+ * 32-bit multiplies call) against 16-bit multiplies; and fixedPoint_math.h's
+ * mulscale and dmulscale, with their inline 16-bit muls.w, by every shift.
+ * tools/test/m68000_math.sh builds it and runs it in Hatari; it writes
+ * MATHTEST.LOG.
  */
 
 #include <stdint.h>
 #include <stdio.h>
+#include "fixedPoint_math.h"
 
 int64_t m68k_smul64(int32_t a, int32_t b);
 int32_t m68k_div64(int64_t n, int32_t d);
@@ -54,10 +57,50 @@ static int32_t value(void)
 
 static const int32_t edge[] = {
 	0, 1, -1, 2, -2, 255, 320, -320, 65535, -65535, 65536, -65536, 65537,
-	0x7FFF, -0x8000, 0x7FFFFFFF, -0x7FFFFFFF, (int32_t)0x80000000UL,
+	0x7FFF, -0x8000, 0x8000, -0x8001, 0x7FFFFFFF, -0x7FFFFFFF, (int32_t)0x80000000UL,
 	0x12345678, -0x12345678, 16384, -16384, 1000000, -1000000
 };
 #define EDGES (int)(sizeof(edge) / sizeof(edge[0]))
+
+/* mulscale1 to 32 and dmulscale1 to 32, each its shift folded in */
+#define DEFFUN(N) mulscale##N,
+static int32_t (*const msf[32])(int32_t, int32_t) = { DEFFUNCS };
+#undef DEFFUN
+#define DEFFUN(N) dmulscale##N,
+static int32_t (*const dmsf[32])(int32_t, int32_t, int32_t, int32_t) = { DEFFUNCS };
+#undef DEFFUN
+/* a shift not known when compiled */
+static volatile int32_t vshift;
+
+/* mulscale and dmulscale against 64-bit C for a, b, c, d and every shift;
+   the count wrong */
+static unsigned long scales(FILE *log, unsigned long bad, unsigned long *n,
+                            int32_t a, int32_t b, int32_t c, int32_t d)
+{
+	const int64_t p = (int64_t)a * b, q = (int64_t)c * d;
+	int s;
+
+	for (s = 1; s <= 32; s++)
+	{
+		if (msf[s - 1](a, b) != (int32_t)(p >> s) ||
+		    dmsf[s - 1](a, b, c, d) != (int32_t)((p + q) >> s))
+		{
+			if (bad++ < 20)
+				fprintf(log, "scale %d: %ld %ld %ld %ld\n", s, (long)a,
+				        (long)b, (long)c, (long)d);
+		}
+		*n += 2;
+	}
+	vshift = (int32_t)(rnd() % 33);
+	if (mulscale(a, b, vshift) != (int32_t)(p >> vshift))
+	{
+		if (bad++ < 20)
+			fprintf(log, "scale by %ld: %ld %ld\n", (long)vshift, (long)a,
+			        (long)b);
+	}
+	(*n)++;
+	return bad;
+}
 
 int main(void)
 {
@@ -72,6 +115,8 @@ int main(void)
 		for (j = 0; j < EDGES; j++)
 		{
 			int64_t p = (int64_t)edge[i] * edge[j];
+			bad = scales(log, bad, &n, edge[i], edge[j], edge[j], edge[i]);
+			bad = scales(log, bad, &n, edge[i], edge[j], edge[i], edge[j]);
 			if (m68k_smul64(edge[i], edge[j]) != p)
 			{
 				if (bad++ < 20)
@@ -104,6 +149,13 @@ int main(void)
 	{
 		int32_t a = value(), b = value(), c = value();
 		int64_t p = (int64_t)a * b, num;
+		if (i < 4000)
+		{
+			bad = scales(log, bad, &n, a, b, c, value());
+			bad = scales(log, bad, &n, (int16_t)(rnd() >> 8),
+			             (int16_t)(rnd() >> 8), (int16_t)(rnd() >> 8),
+			             (int16_t)(rnd() >> 8));
+		}
 		if (m68k_smul64(a, b) != p)
 		{
 			if (bad++ < 20)
