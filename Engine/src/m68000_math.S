@@ -81,8 +81,9 @@ SYM(m68k_smul64):
 | 32 bits: by a divisor under 65536 two divu.w; by a larger, two 16-bit
 | digits as Knuth's algorithm D has them, each guessed by a divu.w by the
 | divisor's top 16 bits once it is shifted up to bit 31, and put right
-| (at most twice, his theorem B). Otherwise (and d 0) libgcc's __divdi3,
-| as the C was.
+| (at most twice, his theorem B); one digit when the quotient fits 16
+| bits, as scale()'s in the collision mostly do. Otherwise (and d 0)
+| libgcc's __divdi3, as the C was.
 | m68k_div64's digit: the 48 bits of d0 and d1's low word by d2 (bit 31
 | set), d0 under d2, d4's low word d2's top half. The quotient into d3's
 | low word, the remainder into d0; d5 used.
@@ -118,11 +119,12 @@ SYM(m68k_smul64):
 	.even
 	.globl	SYM(m68k_div64)
 SYM(m68k_div64):
-	movem.l	%d2-%d3,-(%sp)
-	move.l	12(%sp),%d0		| n, high
-	move.l	16(%sp),%d1		| n, low
-	move.l	20(%sp),%d2		| d
-	beq	.Lslow
+	movem.l	%d2-%d5,-(%sp)
+	move.l	20(%sp),%d0		| n, high
+	move.l	24(%sp),%d1		| n, low
+	move.l	28(%sp),%d2		| d
+	beq	.Ldslow
+	lea	.Ldslow(%pc),%a1	| a quotient past 32 bits: libgcc's
 	move.l	%d0,%d3
 	eor.l	%d2,%d3
 	move.l	%d3,%a0			| the quotient's sign, bit 31
@@ -131,10 +133,13 @@ SYM(m68k_div64):
 	neg.l	%d1
 	negx.l	%d0
 1:	tst.l	%d2
-	bpl.s	2f
+	bpl.s	.Ludiv
 	neg.l	%d2
-2:	cmp.l	%d2,%d0
-	bcc	.Lslow			| the quotient over 32 bits
+| the magnitudes' division, m68k_div64's and m68k_scale's: n in d0 (high)
+| and d1, d in d2 (not 0), the sign in a0's bit 31; a quotient past 32
+| bits to (a1)
+.Ludiv:	cmp.l	%d2,%d0
+	bcc.s	.Lpast			| the quotient over 32 bits
 	cmp.l	#0xFFFF,%d2
 	bhi.s	.Lbig
 	swap	%d0			| the high long's low half (its high is 0)
@@ -149,8 +154,8 @@ SYM(m68k_div64):
 	move.w	%d0,%d3
 	move.l	%d3,%d0
 	bra	.Lsign
-.Lbig:	movem.l	%d4-%d5,-(%sp)
-	| d up to bit 31 and n with it, 8, 4, 2 and 1 at a time: still
+.Lpast:	jmp	(%a1)
+.Lbig:	| d up to bit 31 and n with it, 8, 4, 2 and 1 at a time: still
 	| n's high long under d, and n under 2^64
 	cmp.l	#0x00FFFFFF,%d2
 	bhi.s	3f
@@ -184,32 +189,138 @@ SYM(m68k_div64):
 	addx.l	%d0,%d0
 3:	move.l	%d2,%d4
 	swap	%d4			| d's top 16 bits, 0x8000 or more
-	| the high digit: n's top 48 bits (d0, then d1's high word) by d
 	swap	%d1
-	DIGIT	1
+	| n's top 48 bits (d0, then d1's high word) under d: the quotient's
+	| high digit 0, and those 48 bits the remainder, in a long
+	move.l	%d0,%d5
+	swap	%d5
+	tst.w	%d5
+	bne.s	.Ltwo
+	move.w	%d1,%d5
+	cmp.l	%d2,%d5
+	bcc.s	.Ltwo
+	move.l	%d5,%d0
+	moveq	#0,%d3
+	swap	%d1
+	DIGIT	3
+	move.l	%d3,%d0
+	bra.s	.Lsign
+	| the high digit: n's top 48 bits by d
+.Ltwo:	DIGIT	1
 	| the low digit: the remainder and d1's low word by d
 	swap	%d3			| the high digit up
 	swap	%d1
 	DIGIT	2
 	move.l	%d3,%d0
-	movem.l	(%sp)+,%d4-%d5
 .Lsign:	move.l	%a0,%d3
 	bpl.s	6f
 	neg.l	%d0
-6:	movem.l	(%sp)+,%d2-%d3
+6:	movem.l	(%sp)+,%d2-%d5
 	rts
-.Lslow:	move.l	20(%sp),%d2
+.Ldslow:
+	move.l	28(%sp),%d2
 	move.l	%d2,%d3
 	add.l	%d3,%d3
 	subx.l	%d3,%d3			| d's sign, a long
 	move.l	%d2,-(%sp)
 	move.l	%d3,-(%sp)
-	move.l	24(%sp),-(%sp)		| n, low
-	move.l	24(%sp),-(%sp)		| n, high
+	move.l	32(%sp),-(%sp)		| n, low
+	move.l	32(%sp),-(%sp)		| n, high
 	jsr	SYM(__divdi3)
 	lea	16(%sp),%sp
 	move.l	%d1,%d0			| the low long
-	movem.l	(%sp)+,%d2-%d3
+	movem.l	(%sp)+,%d2-%d5
+	rts
+
+| int32_t m68k_scale(int32_t a, int32_t b, int32_t c)
+|
+| scale()'s (int32_t)((int64_t)a * b / c), as m68k_div64(m68k_smul64(a,
+| b), c) gives it, in one call: the magnitudes' product in one mulu.w when
+| both fit 16 bits, two when one does, four when neither, then
+| m68k_div64's division. A quotient past 32 bits, or c 0, takes the two
+| calls.
+	.even
+	.globl	SYM(m68k_scale)
+SYM(m68k_scale):
+	movem.l	%d2-%d5,-(%sp)
+	move.l	20(%sp),%d0		| a
+	move.l	24(%sp),%d1		| b
+	move.l	28(%sp),%d2		| c
+	beq	.Lsslow
+	lea	.Lsslow(%pc),%a1
+	move.l	%d0,%d3
+	eor.l	%d1,%d3
+	eor.l	%d2,%d3
+	move.l	%d3,%a0			| the quotient's sign, bit 31
+	tst.l	%d0
+	bpl.s	1f
+	neg.l	%d0
+1:	tst.l	%d1
+	bpl.s	2f
+	neg.l	%d1
+2:	tst.l	%d2
+	bpl.s	3f
+	neg.l	%d2
+3:	cmp.l	%d1,%d0
+	bls.s	4f
+	exg	%d0,%d1			| d0 the smaller
+4:	move.l	%d0,%d3
+	swap	%d3
+	tst.w	%d3
+	bne.s	.Lfour			| both past 16 bits
+	move.l	%d1,%d3
+	swap	%d3			| bh
+	tst.w	%d3
+	bne.s	5f
+	mulu.w	%d0,%d1			| both under 65536
+	moveq	#0,%d0
+	bra	.Ludiv
+5:	mulu.w	%d0,%d3			| a bh
+	mulu.w	%d0,%d1			| a bl, the low long
+	move.l	%d3,%d0
+	clr.w	%d0
+	swap	%d0			| a bh's high half, the high long
+	swap	%d3
+	clr.w	%d3			| its low half, up 16
+	add.l	%d3,%d1
+	moveq	#0,%d3
+	addx.l	%d3,%d0
+	bra	.Ludiv
+.Lfour:	move.l	%d0,%d5
+	swap	%d5			| ah
+	move.l	%d1,%d3
+	swap	%d3			| bh
+	move.w	%d5,%d4
+	mulu.w	%d3,%d4			| ah bh, the high long
+	mulu.w	%d1,%d5			| ah bl
+	mulu.w	%d0,%d3			| al bh
+	mulu.w	%d1,%d0			| al bl, the low long
+	moveq	#0,%d1
+	add.l	%d3,%d5			| the middle, 33 bits
+	addx.w	%d1,%d1
+	swap	%d1
+	add.l	%d1,%d4			| its 33rd bit, bit 48
+	move.l	%d5,%d1
+	clr.w	%d1
+	swap	%d1			| the middle's high half
+	swap	%d5
+	clr.w	%d5			| its low half, up 16
+	add.l	%d5,%d0
+	addx.l	%d1,%d4
+	move.l	%d0,%d1
+	move.l	%d4,%d0
+	bra	.Ludiv
+.Lsslow:
+	move.l	24(%sp),-(%sp)		| b
+	move.l	24(%sp),-(%sp)		| a
+	jsr	SYM(m68k_smul64)
+	addq.l	#8,%sp
+	move.l	28(%sp),-(%sp)		| c
+	move.l	%d1,-(%sp)		| n, low
+	move.l	%d0,-(%sp)		| n, high
+	jsr	SYM(m68k_div64)
+	lea	12(%sp),%sp
+	movem.l	(%sp)+,%d2-%d5
 	rts
 
 | int32_t __mulsi3(int32_t a, int32_t b)

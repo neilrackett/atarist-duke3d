@@ -58,6 +58,8 @@ static inline int32_t sqr (int32_t input1) { return input1*input1; }
    (m68000_math.S) 150 to 350 for the same results. */
 int64_t m68k_smul64(int32_t a, int32_t b);
 int32_t m68k_div64(int64_t n, int32_t d);
+/* scale()'s product and quotient in one call */
+int32_t m68k_scale(int32_t a, int32_t b, int32_t c);
 
 /* Both factors in 16 bits (signed): their product in one muls.w, inline,
    where m68k_smul64's call costs some 300 cycles, most of them the call.
@@ -68,6 +70,20 @@ static inline int32_t m68k_muls16(int32_t a, int32_t b)
 	__asm__ ("muls.w %1,%0" : "+d" (a) : "d" (b) : "cc");
 	return a;
 }
+
+/* a * b, C's 32 bits: inline when both fit 16 bits, where __mulsi3's call
+   (m68000_math.S) costs some 200 cycles with the caller's part, this 90;
+   for the collision's loops, whose products are mostly of coordinates'
+   differences */
+static inline int32_t m68k_mul32(int32_t a, int32_t b)
+{
+	if (M68K_FITS16(a) && M68K_FITS16(b))
+		return m68k_muls16(a, b);
+	return a * b;
+}
+#define MUL32(a, b)	m68k_mul32((a), (b))
+#else
+#define MUL32(a, b)	((a) * (b))
 #endif
 
 /* internal use:32x32 = 64bit */
@@ -106,7 +122,11 @@ static inline int32_t m68k_div64(int64_t n, int32_t d)
 
 static inline int scale (int32_t input1, int32_t input2, int32_t input3)
 {
+#if !defined(BUILD_C_DIV) && defined(__m68k__) && !defined(M68K_020)
+	return m68k_scale(input1, input2, input3);
+#else
 	return (int)BUILD_DIV64(mul32_64(input1,input2), input3);
+#endif
 }
 static inline int scaleup(int32_t input1, int32_t input2, int32_t input3)
 {

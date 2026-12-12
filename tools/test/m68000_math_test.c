@@ -7,7 +7,8 @@
  * edge cases, 200,000 random multiplies and divides, then 100,000 divides
  * by divisors past 16 bits, and its __mulsi3 (which this program's own
  * 32-bit multiplies call) against 16-bit multiplies; and fixedPoint_math.h's
- * mulscale and dmulscale, with their inline 16-bit muls.w, by every shift.
+ * mulscale and dmulscale, with their inline 16-bit muls.w, by every shift;
+ * and m68k_scale, scale()'s multiply and divide, and MUL32.
  * tools/test/m68000_math.sh builds it and runs it in Hatari; it writes
  * MATHTEST.LOG.
  */
@@ -97,6 +98,22 @@ static unsigned long scales(FILE *log, unsigned long bad, unsigned long *n,
 		if (bad++ < 20)
 			fprintf(log, "scale by %ld: %ld %ld\n", (long)vshift, (long)a,
 			        (long)b);
+	}
+	(*n)++;
+	return bad;
+}
+
+/* m68k_scale(a, b, c) against the C, c not 0 */
+static unsigned long scale_check(FILE *log, unsigned long bad,
+                                 unsigned long *n, int32_t a, int32_t b,
+                                 int32_t c)
+{
+	if (c == 0)
+		return bad;
+	if (m68k_scale(a, b, c) != (int32_t)((int64_t)a * b / c))
+	{
+		if (bad++ < 20)
+			fprintf(log, "scale %ld %ld %ld\n", (long)a, (long)b, (long)c);
 	}
 	(*n)++;
 	return bad;
@@ -204,6 +221,43 @@ int main(void)
 				        (unsigned long)num, (long)c);
 		}
 		n++;
+	}
+	/* m68k_scale against the C, and MUL32 against 16-bit multiplies: the
+	   edges by each other, values of all sizes, then scale() as clipmove's
+	   ray asks it, a small factor by a larger one under the divisor */
+	for (i = 0; i < EDGES; i++)
+		for (j = 0; j < EDGES; j++)
+		{
+			if ((uint32_t)MUL32(edge[i], edge[j]) !=
+			    mul16s((uint32_t)edge[i], (uint32_t)edge[j]))
+			{
+				if (bad++ < 20)
+					fprintf(log, "MUL32 %ld %ld\n", (long)edge[i], (long)edge[j]);
+			}
+			n++;
+			for (k = 0; k < EDGES; k++)
+				bad = scale_check(log, bad, &n, edge[i], edge[j], edge[k]);
+		}
+	for (i = 0; i < 100000; i++)
+	{
+		int32_t a = value(), b = value(), c = value();
+		if ((uint32_t)MUL32(a, b) != mul16s((uint32_t)a, (uint32_t)b))
+		{
+			if (bad++ < 20)
+				fprintf(log, "MUL32 %ld %ld\n", (long)a, (long)b);
+		}
+		n++;
+		bad = scale_check(log, bad, &n, a, b, c);
+		a = (int16_t)(rnd() >> 8);
+		b = value();
+		do
+			c = value();
+		while (c == 0);
+		if (b == (int32_t)0x80000000UL)
+			b = 0x7FFFFFFF;
+		b %= c;
+		bad = scale_check(log, bad, &n, a, b, (rnd() & 0x800) ? c : -c);
+		bad = scale_check(log, bad, &n, b, a, c);
 	}
 	fprintf(log, "m68000_math: %lu checked, %lu wrong\n", n, bad);
 	fclose(log);

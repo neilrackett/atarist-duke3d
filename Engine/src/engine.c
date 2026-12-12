@@ -4422,18 +4422,18 @@ int clipinsidebox(int32_t x, int32_t y, short wallnum, int32_t walldist)
 
     x2 -= x1;
     y2 -= y1;
-    if (x2*(walldist-y1) >= y2*(walldist-x1))  /* Front */
+    if (MUL32(x2,walldist-y1) >= MUL32(y2,walldist-x1))  /* Front */
     {
-        if (x2 > 0) x2 *= (0-y1);
-        else x2 *= (r-y1);
-        if (y2 > 0) y2 *= (r-x1);
-        else y2 *= (0-x1);
+        if (x2 > 0) x2 = MUL32(x2,0-y1);
+        else x2 = MUL32(x2,r-y1);
+        if (y2 > 0) y2 = MUL32(y2,r-x1);
+        else y2 = MUL32(y2,0-x1);
         return(x2 < y2);
     }
-    if (x2 > 0) x2 *= (r-y1);
-    else x2 *= (0-y1);
-    if (y2 > 0) y2 *= (0-x1);
-    else y2 *= (r-x1);
+    if (x2 > 0) x2 = MUL32(x2,r-y1);
+    else x2 = MUL32(x2,0-y1);
+    if (y2 > 0) y2 = MUL32(y2,0-x1);
+    else y2 = MUL32(y2,r-x1);
     return((x2 >= y2)<<1);
 }
 
@@ -4455,18 +4455,18 @@ static int clipinsideboxline(int32_t x, int32_t y, int32_t x1, int32_t y1, int32
 
     x2 -= x1;
     y2 -= y1;
-    if (x2*(walldist-y1) >= y2*(walldist-x1))  /* Front */
+    if (MUL32(x2,walldist-y1) >= MUL32(y2,walldist-x1))  /* Front */
     {
-        if (x2 > 0) x2 *= (0-y1);
-        else x2 *= (r-y1);
-        if (y2 > 0) y2 *= (r-x1);
-        else y2 *= (0-x1);
+        if (x2 > 0) x2 = MUL32(x2,0-y1);
+        else x2 = MUL32(x2,r-y1);
+        if (y2 > 0) y2 = MUL32(y2,r-x1);
+        else y2 = MUL32(y2,0-x1);
         return(x2 < y2);
     }
-    if (x2 > 0) x2 *= (r-y1);
-    else x2 *= (0-y1);
-    if (y2 > 0) y2 *= (0-x1);
-    else y2 *= (r-x1);
+    if (x2 > 0) x2 = MUL32(x2,r-y1);
+    else x2 = MUL32(x2,0-y1);
+    if (y2 > 0) y2 = MUL32(y2,0-x1);
+    else y2 = MUL32(y2,r-x1);
     return((x2 >= y2)<<1);
 }
 
@@ -4608,7 +4608,7 @@ int inside(int32_t x, int32_t y, short sectnum)
                 // We need to know exactly if it is on the left or on the right in order to know if the ray
                 // is crossing the wall or not,
                 // The sign of the Cross-Product can answer this case :) !
-                wallCrossed ^= (x1*y2-x2*y1)^y2;
+                wallCrossed ^= (MUL32(x1,y2)-MUL32(x2,y1))^y2;
             }
         }
 
@@ -6229,24 +6229,24 @@ int rintersect(int32_t x1, int32_t y1, int32_t z1, int32_t vx, int32_t vy, int32
 
     x34 = x3-x4;
     y34 = y3-y4;
-    bot = vx*y34 - vy*x34;
+    bot = MUL32(vx,y34) - MUL32(vy,x34);
     if (bot >= 0)
     {
         if (bot == 0) return(0);
         x31 = x3-x1;
         y31 = y3-y1;
-        topt = x31*y34 - y31*x34;
+        topt = MUL32(x31,y34) - MUL32(y31,x34);
         if (topt < 0) return(0);
-        topu = vx*y31 - vy*x31;
+        topu = MUL32(vx,y31) - MUL32(vy,x31);
         if ((topu < 0) || (topu >= bot)) return(0);
     }
     else
     {
         x31 = x3-x1;
         y31 = y3-y1;
-        topt = x31*y34 - y31*x34;
+        topt = MUL32(x31,y34) - MUL32(y31,x34);
         if (topt > 0) return(0);
-        topu = vx*y31 - vy*x31;
+        topu = MUL32(vx,y31) - MUL32(vy,x31);
         if ((topu > 0) || (topu <= bot)) return(0);
     }
     t = divscale16(topt,bot);
@@ -6826,7 +6826,7 @@ static void keepaway (int32_t *x, int32_t *y, int32_t w)
     first = (klabs(dx) <= klabs(dy));
     while (1)
     {
-        if (dx*(*y-y1) > (*x-x1)*dy) return;
+        if (MUL32(dx,*y-y1) > MUL32(*x-x1,dy)) return;
         if (first == 0) *x += ox;
         else *y += oy;
         first ^= 1;
@@ -6849,14 +6849,14 @@ static int raytrace(int32_t x3, int32_t y3, int32_t *x4, int32_t *y4)
         y2 = clipit[z].y2;
         y21 = y2-y1;
 
-        topu = x21*(y3-y1) - (x3-x1)*y21;
+        topu = MUL32(x21,y3-y1) - MUL32(x3-x1,y21);
         if (topu <= 0) continue;
-        if (x21*(*y4-y1) > (*x4-x1)*y21) continue;
+        if (MUL32(x21,*y4-y1) > MUL32(*x4-x1,y21)) continue;
         x43 = *x4-x3;
         y43 = *y4-y3;
-        if (x43*(y1-y3) > (x1-x3)*y43) continue;
-        if (x43*(y2-y3) <= (x2-x3)*y43) continue;
-        bot = x43*y21 - x21*y43;
+        if (MUL32(x43,y1-y3) > MUL32(x1-x3,y43)) continue;
+        if (MUL32(x43,y2-y3) <= MUL32(x2-x3,y43)) continue;
+        bot = MUL32(x43,y21) - MUL32(x21,y43);
         if (bot == 0) continue;
 
         cnt = 256;
@@ -6871,7 +6871,7 @@ static int raytrace(int32_t x3, int32_t y3, int32_t *x4, int32_t *y4)
             nintx = x3 + scale(x43,topu,bot);
             ninty = y3 + scale(y43,topu,bot);
             topu--;
-        } while (x21*(ninty-y1) <= (nintx-x1)*y21);
+        } while (MUL32(x21,ninty-y1) <= MUL32(nintx-x1,y21));
 
         if (klabs(x3-nintx)+klabs(y3-ninty) < klabs(x3-*x4)+klabs(y3-*y4))
         {
@@ -6951,12 +6951,12 @@ int clipmove (int32_t *x, int32_t *y, int32_t *z, short *sectnum,
 
             dx = x2-x1;
             dy = y2-y1;
-            if (dx*((*y)-y1) < ((*x)-x1)*dy) continue;  /* If wall's not facing you */
+            if (MUL32(dx,(*y)-y1) < MUL32((*x)-x1,dy)) continue;  /* If wall's not facing you */
 
-            if (dx > 0) dax = dx*(ymin-y1);
-            else dax = dx*(ymax-y1);
-            if (dy > 0) day = dy*(xmax-x1);
-            else day = dy*(xmin-x1);
+            if (dx > 0) dax = MUL32(dx,ymin-y1);
+            else dax = MUL32(dx,ymax-y1);
+            if (dy > 0) day = MUL32(dy,xmax-x1);
+            else day = MUL32(dy,xmin-x1);
             if (dax >= day) continue;
 
             clipyou = 0;
@@ -7174,10 +7174,10 @@ int clipmove (int32_t *x, int32_t *y, int32_t *z, short *sectnum,
         {
             lx = clipit[hitwall].x2-clipit[hitwall].x1;
             ly = clipit[hitwall].y2-clipit[hitwall].y1;
-            templong2 = lx*lx + ly*ly;
+            templong2 = MUL32(lx,lx) + MUL32(ly,ly);
             if (templong2 > 0)
             {
-                templong1 = (goalx-intx)*lx + (goaly-inty)*ly;
+                templong1 = MUL32(goalx-intx,lx) + MUL32(goaly-inty,ly);
 
                 if ((klabs(templong1)>>11) < templong2)
                     i = divscale20(templong1,templong2);
@@ -7822,11 +7822,11 @@ void getzrange(int32_t x, int32_t y, int32_t z, short sectnum,
 
                 dx = x2-x1;
                 dy = y2-y1;
-                if (dx*(y-y1) < (x-x1)*dy) continue; /* back */
-                if (dx > 0) dax = dx*(ymin-y1);
-                else dax = dx*(ymax-y1);
-                if (dy > 0) day = dy*(xmax-x1);
-                else day = dy*(xmin-x1);
+                if (MUL32(dx,y-y1) < MUL32(x-x1,dy)) continue; /* back */
+                if (dx > 0) dax = MUL32(dx,ymin-y1);
+                else dax = MUL32(dx,ymax-y1);
+                if (dy > 0) day = MUL32(dy,xmax-x1);
+                else day = MUL32(dy,xmin-x1);
                 if (dax >= day) continue;
 
                 if (wal->cstat&dawalclipmask) continue;
@@ -7969,22 +7969,22 @@ void getzrange(int32_t x, int32_t y, int32_t z, short sectnum,
 
                     if ((y1^y2) < 0)
                     {
-                        if ((x1^x2) < 0) clipyou ^= (x1*y2<x2*y1)^(y1<y2);
+                        if ((x1^x2) < 0) clipyou ^= (MUL32(x1,y2)<MUL32(x2,y1))^(y1<y2);
                         else if (x1 >= 0) clipyou ^= 1;
                     }
                     if ((y2^y3) < 0)
                     {
-                        if ((x2^x3) < 0) clipyou ^= (x2*y3<x3*y2)^(y2<y3);
+                        if ((x2^x3) < 0) clipyou ^= (MUL32(x2,y3)<MUL32(x3,y2))^(y2<y3);
                         else if (x2 >= 0) clipyou ^= 1;
                     }
                     if ((y3^y4) < 0)
                     {
-                        if ((x3^x4) < 0) clipyou ^= (x3*y4<x4*y3)^(y3<y4);
+                        if ((x3^x4) < 0) clipyou ^= (MUL32(x3,y4)<MUL32(x4,y3))^(y3<y4);
                         else if (x3 >= 0) clipyou ^= 1;
                     }
                     if ((y4^y1) < 0)
                     {
-                        if ((x4^x1) < 0) clipyou ^= (x4*y1<x1*y4)^(y4<y1);
+                        if ((x4^x1) < 0) clipyou ^= (MUL32(x4,y1)<MUL32(x1,y4))^(y4<y1);
                         else if (x4 >= 0) clipyou ^= 1;
                     }
                     break;
