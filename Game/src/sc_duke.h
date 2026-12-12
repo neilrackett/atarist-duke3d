@@ -11,6 +11,7 @@
 #define SC_DUKE_H
 
 #include <stdint.h>
+#include "platform.h"	/* M68K_020 */
 
 /* +nosidecart: don't look for it */
 extern int sc_disabled;
@@ -41,6 +42,9 @@ extern int32_t sc_small;
 
 /* The cartridge draws this level's view. */
 int sc_active(void);
+/* The cartridge is there and answering: it will draw the next level's
+   view, which the Atari then need not cache the tiles of (premap.c). */
+int sc_draws_views(void);
 
 /* displayrooms, before it sets the view up: 1 if this frame's view goes
    onto the screen as the cartridge's planes, with what the TT draws over
@@ -84,5 +88,53 @@ void sc_missed(int why);
 
 /* A line about the last frames, for BENCH.LOG; empty without one. */
 void sc_stats(char *buf, int size);
+
+#ifndef M68K_020
+/* An ST's frame holds back the small draws over the view that are the
+   last frame's, in order, the groups they made kept (sc_duke.c's rp_
+   functions): the last frame's draws, as sc_rotate had them. */
+typedef struct
+{
+	int32_t sx, sy, z;
+	int16_t a, picnum;
+	int16_t cx1, cy1, cx2, cy2;
+	int8_t shade;
+	uint8_t pal, stat;
+	/* what sc_rotate made of them: the tile's top left, the box marked */
+	int32_t x0, y0;
+	int16_t mx1, my1, mx2, my2;
+} sc_rp_draw;
+extern sc_rp_draw sc_rp_draws[];
+extern int sc_rp_n;		/* this frame's so far */
+extern int sc_rp_last;		/* the last frame's, its groups kept; -1 none */
+extern int sc_rp_held;		/* this frame's so far are those, held back */
+extern int sc_pl_open;		/* a planes frame is being drawn */
+extern unsigned long sc_st_small;	/* small draws over the view */
+
+/* rotatesprite's arguments, its tile animated already, the last frame's
+   next small draw while this frame's are held back: 1, the draw counted,
+   and nothing to draw. sc_rotate asks it; game.c's text asks it inline,
+   before a call of rotatesprite and sc_rotate, each of which saves
+   eleven registers and passes on twelve arguments. */
+static inline int sc_held(int32_t sx, int32_t sy, int32_t z, short a,
+                          short picnum, int8_t shade, uint8_t pal,
+                          uint8_t stat, int32_t cx1, int32_t cy1,
+                          int32_t cx2, int32_t cy2)
+{
+	const sc_rp_draw *d;
+
+	if (!sc_pl_open || !sc_rp_held || sc_rp_n >= sc_rp_last)
+		return 0;
+	d = &sc_rp_draws[sc_rp_n];
+	if (d->sx != sx || d->sy != sy || d->z != z || d->a != a ||
+	    d->picnum != picnum || d->shade != shade || d->pal != pal ||
+	    d->stat != stat || d->cx1 != cx1 || d->cy1 != cy1 ||
+	    d->cx2 != cx2 || d->cy2 != cy2)
+		return 0;
+	sc_rp_n++;
+	sc_st_small++;
+	return 1;
+}
+#endif
 
 #endif

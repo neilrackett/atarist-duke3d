@@ -134,6 +134,20 @@ void timerhandler(void)
     totalclock++;
 }
 
+/* a character of text at its own size, rotatesprite's: on an ST with the
+   accelerator, a character the last frame drew there the same is held
+   back (sc_held) before the two calls that would find it so */
+static inline void textchar(int32_t x, int32_t y, short ac, int8_t s,
+                            uint8_t p, uint8_t stat)
+{
+#if defined(SIDECART) && !defined(M68K_020)
+    if (!(tiles[ac].animFlags&192) &&
+        sc_held(x<<16,y<<16,65536L,0,ac,s,p,stat,0,0,xdim-1,ydim-1))
+        return;
+#endif
+    rotatesprite(x<<16,y<<16,65536L,0,ac,s,p,stat,0,0,xdim-1,ydim-1);
+}
+
 int gametext(int x,int y,char  *t,uint8_t  s,short dabits)
 {
     short ac,newx;
@@ -171,7 +185,7 @@ int gametext(int x,int y,char  *t,uint8_t  s,short dabits)
         if( ac < STARTALPHANUM || ac > ENDALPHANUM )
             break;
 
-        rotatesprite(x<<16,y<<16,65536L,0,ac,s,0,dabits,0,0,xdim-1,ydim-1);
+        textchar(x,y,ac,s,0,dabits);
 
         if(*t >= '0' && *t <= '9')
             x += 8;
@@ -220,7 +234,7 @@ int gametextpal(int x,int y,char  *t,uint8_t  s,uint8_t  p)
         if( ac < STARTALPHANUM || ac > ENDALPHANUM )
             break;
 
-        rotatesprite(x<<16,y<<16,65536L,0,ac,s,p,2+8+16,0,0,xdim-1,ydim-1);
+        textchar(x,y,ac,s,p,2+8+16);
         if(*t >= '0' && *t <= '9')
             x += 8;
         else x += tiles[ac].dim.width;
@@ -273,11 +287,11 @@ int gametextpart(int x,int y,char  *t,uint8_t  s,short p)
 
         if(cnt == p)
         {
-            rotatesprite(x<<16,y<<16,65536L,0,ac,s,1,2+8+16,0,0,xdim-1,ydim-1);
+            textchar(x,y,ac,s,1,2+8+16);
             break;
         }
         else
-            rotatesprite(x<<16,y<<16,65536L,0,ac,s,0,2+8+16,0,0,xdim-1,ydim-1);
+            textchar(x,y,ac,s,0,2+8+16);
 
         x += tiles[ac].dim.width;
 
@@ -304,7 +318,7 @@ int minitext(int x,int y,char  *str,uint8_t  p,uint8_t  sb)
         if(*t == 32) {x+=5;t++;continue;}
         else ac = *t - '!' + MINIFONT;
 
-        rotatesprite(x<<16,y<<16,65536L,0,ac,0,p,sb,0,0,xdim-1,ydim-1);
+        textchar(x,y,ac,0,p,sb);
         x += 4; // tilesizx[ac]+1;
 
         t++;
@@ -328,7 +342,7 @@ int minitextshade(int x,int y,char  *str,uint8_t  s,uint8_t  p,uint8_t  sb)
         if(*t == 32) {x+=5;t++;continue;}
         else ac = *t - '!' + MINIFONT;
 
-        rotatesprite(x<<16,y<<16,65536L,0,ac,s,p,sb,0,0,xdim-1,ydim-1);
+        textchar(x,y,ac,s,p,sb);
         x += 4; // tilesizx[ac]+1;
 
         t++;

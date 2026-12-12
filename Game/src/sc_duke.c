@@ -217,6 +217,11 @@ int sc_active(void)
 	return sc_present && sc_ready && !sc_failed;
 }
 
+int sc_draws_views(void)
+{
+	return sc_present && !sc_failed;
+}
+
 /*
  * Starting
  */
@@ -605,7 +610,9 @@ static int32_t if_x1, if_y1, if_x2, if_y2;
 
 /* a planes frame (sc_planes_frame): its window on the screen, then its
    records being made from sc_frame to the present */
-static int pl_on, pl_open, pl_tilt;
+static int pl_on, pl_tilt;
+int sc_pl_open;	/* sc_duke.h */
+#define pl_open sc_pl_open
 static int32_t pl_x1, pl_y1, pl_x2, pl_y2;
 
 /* the stats: frames, the wait for the cartridge (in HZ200 ticks), its
@@ -616,7 +623,9 @@ static unsigned short st_ovf;
    those there was no room for */
 static unsigned long st_planes, st_rotates, st_rtmost, st_rtlost;
 /* and the planes frames tilted, and the small rotatesprites the TT drew */
-static unsigned long st_tilts, st_small;
+static unsigned long st_tilts;
+unsigned long sc_st_small;	/* sc_duke.h */
+#define st_small sc_st_small
 /* and the time (stdl_bench_now's ticks) of the planes' copy, the marking
    and the merging */
 static unsigned long st_tearly, st_tunpack, st_trepack;
@@ -1698,24 +1707,18 @@ static void draw_small(int32_t x0, int32_t y0, short picnum, int32_t w,
  * that doesn't, or that is small but not at its own size, those held are
  * drawn and the frame goes on as it would have.
  */
-typedef struct
-{
-	int32_t sx, sy, z;
-	int16_t a, picnum;
-	int16_t cx1, cy1, cx2, cy2;
-	int8_t shade;
-	uint8_t pal, stat;
-	/* what sc_rotate made of them: the tile's top left, the box marked */
-	int32_t x0, y0;
-	int16_t mx1, my1, mx2, my2;
-} rp_draw;
+typedef sc_rp_draw rp_draw;	/* sc_duke.h */
 
 #define RP_DRAWS 96
 #define RP_GROUPS 1200		/* sc_merge4's, 6 words each */
-static rp_draw rp_draws[RP_DRAWS];
-static int rp_n;		/* this frame's so far */
-static int rp_last = -1;	/* the last frame's, its groups kept; -1 none */
-static int rp_held;		/* this frame's so far are those, held back */
+sc_rp_draw sc_rp_draws[RP_DRAWS];
+int sc_rp_n;
+int sc_rp_last = -1;
+int sc_rp_held;
+#define rp_draws sc_rp_draws
+#define rp_n sc_rp_n
+#define rp_last sc_rp_last
+#define rp_held sc_rp_held
 static int rp_lost;		/* this frame's aren't all in rp_draws */
 static uint16_t rp_groups[RP_GROUPS * 6];
 static long rp_ngroups;
@@ -1851,20 +1854,9 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
 #ifndef M68K_020
 	const int32_t sx0 = sx, sy0 = sy, z0 = z;	/* as given, for rp_keep */
 
-	if (rp_held && rp_n < rp_last)
-	{
-		const rp_draw *d = &rp_draws[rp_n];
-		if (d->sx == sx && d->sy == sy && d->z == z && d->a == a &&
-		    d->picnum == picnum && d->shade == dashade &&
-		    d->pal == dapalnum && d->stat == dastat && d->cx1 == cx1 &&
-		    d->cy1 == cy1 && d->cx2 == cx2 && d->cy2 == cy2)
-		{
-			/* the last frame's next small draw: held back */
-			rp_n++;
-			st_small++;
-			return 1;
-		}
-	}
+	if (sc_held(sx, sy, z, a, picnum, dashade, dapalnum, dastat, cx1, cy1,
+	            cx2, cy2))
+		return 1;
 #endif
 	viewtile = pl_tilt && picnum == MAXTILES - 2;
 
@@ -2079,26 +2071,53 @@ static unsigned st_dist(int c, int k)
 	       ST_SQ(v[2] * 2 - p[2]);
 }
 
-/* colour c's nearest pen and next, and its map and dither */
+/* the pens st_place weighs: pen 0 and those with a box, in order */
+static int st_npen;
+static uint8_t st_pk[16];
+static short st_pc[16][3];
+
+static void st_pens_list(void)
+{
+	int k;
+
+	st_npen = 0;
+	for (k = 0; k < 16; k++)
+		if (!k || st_pen[k][0] != 255)
+		{
+			st_pk[st_npen] = (uint8_t)k;
+			st_pc[st_npen][0] = st_pen[k][0];
+			st_pc[st_npen][1] = st_pen[k][1];
+			st_pc[st_npen][2] = st_pen[k][2];
+			st_npen++;
+		}
+}
+
+/* colour c's nearest pen and next, and its map and dither. A pen whose
+   red alone, or red and green, is already as far as the next nearest
+   can be neither, so its sum stops there: the same pens */
 static unsigned st_place(int c)
 {
 	const uint8_t *v = st_base + c * 3;
+	const uint16_t *sq = st_sqd + 126;
 	const short r = (short)(v[0] * 2), g = (short)(v[1] * 2),
 	            bl = (short)(v[2] * 2);
+	const short *p = st_pc[0];
 	unsigned bd = 0xFFFF, sd = 0xFFFF, kk, d;
-	int b = 0, sec = 0, k;
+	int b = 0, sec = 0, i;
 
-	/* st_dist's, spelt out: 4,096 a map */
-	for (k = 0; k < 16; k++)
+	for (i = 0; i < st_npen; i++, p += 3)
 	{
-		const uint8_t *p = st_pen[k];
-		if (k && p[0] == 255)
-			continue;	/* no box */
-		d = (unsigned)ST_SQ(r - p[0]) + ST_SQ(g - p[1]) + ST_SQ(bl - p[2]);
+		d = sq[r - p[0]];
+		if (d >= sd)
+			continue;
+		d += sq[g - p[1]];
+		if (d >= sd)
+			continue;
+		d += sq[bl - p[2]];
 		if (d < bd)
-			sd = bd, sec = b, bd = d, b = k;
+			sd = bd, sec = b, bd = d, b = st_pk[i];
 		else if (d < sd)
-			sd = d, sec = k;
+			sd = d, sec = st_pk[i];
 	}
 	kk = bd == 0 || sd == 0xFFFF ? 0 : (16 * bd + (bd + sd) / 2) / (bd + sd);
 	st_map[c] = (uint8_t)b;
@@ -2224,6 +2243,7 @@ static void st_make(void)
 			st_pen[k + 1][c] = (uint8_t)((sum[k + 1][c] * 2 + count[k] / 2) /
 			                             count[k]);
 	st_err = st_size = 0;
+	st_pens_list();
 	for (i = 0; i < 256; i++)
 	{
 		uint32_t pen;
