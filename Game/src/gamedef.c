@@ -472,6 +472,9 @@ int32_t encodescriptptr(int32_t* scptr)
 /**
  * Decode an encoded representation of a scriptptr
  */
+#ifdef PORT_STDL
+#undef decodescriptptr
+#endif
 int32_t* decodescriptptr(int32_t scptr)
 {
     assert(scptr <= 0);
@@ -483,6 +486,9 @@ int32_t* decodescriptptr(int32_t scptr)
 
 	return script + offs;
 }
+#ifdef PORT_STDL
+#define decodescriptptr(scptr) (script - (int32_t)(scptr))
+#endif
 
 uint8_t parsecommand(int readfromGRP)
 {

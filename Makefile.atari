@@ -44,6 +44,16 @@ OBJDIR   = build-st
 TARGET   = dist/DUKE3DST.TOS
 endif
 
+# TOOLCHAIN=elf: gcc 13 (m68k-atari-mintelf-) for the 68030, with STDL's
+# core and its SDL2 add-on compiled by it too, as gcc 4.6's a.out
+# archives cannot link into an ELF program: dist/DUKE3DE.TOS.
+ifeq ($(TOOLCHAIN),elf)
+CROSS    = m68k-atari-mintelf-
+CPU      = -m68030
+OBJDIR   = build-elf
+TARGET   = dist/DUKE3DE.TOS
+endif
+
 ENGINE_SRCS = \
 	Engine/src/cache.c \
 	Engine/src/display.c \
@@ -93,6 +103,23 @@ SRCS = $(ENGINE_SRCS) $(GAME_SRCS)
 OBJS = $(SRCS:%.c=$(OBJDIR)/%.o) $(ASM_SRCS:%.S=$(OBJDIR)/%.o)
 
 STDL_LIBS = $(SDL2LIB) $(STDL)/libstdl.a
+LINKCPU   = -m68000
+ifeq ($(TOOLCHAIN),elf)
+SDL2DIR   = $(STDL)/addons/sdl2
+SDL2_SRCS = $(addprefix $(SDL2DIR)/src/, init.c error.c hints.c c2p.c \
+            c2pany.c c2pp.c c2ppair.c palette.c timer.c video.c display.c \
+            events.c keymap.c joystick.c surface.c rwops.c log.c audio.c \
+            audiomix.c wav.c bmp.c)
+SDL2_XS   = 10 20 30 40 50 60 70 80 90 a0 b0 c0 d0 e0 f0
+SDL2_OBJS = $(SDL2_SRCS:$(STDL)/%.c=$(OBJDIR)/stdl/%.o) \
+            $(foreach x,$(SDL2_XS),$(OBJDIR)/stdl/addons/sdl2/src/c2px$(x).o)
+SDL2_CFLAGS = -O2 -fomit-frame-pointer -std=gnu99 $(CPU) -msoft-float \
+            -MMD -MP -I$(STDL)/include -I$(SDL2DIR)/include/SDL2 -I$(SDL2DIR)/src
+# The add-on's c2p loops are top-level assembler under a.out's names
+# (_stdl_sdl2_c2p_plain1): this script gives each its ELF name as well.
+STDL_LIBS = $(SDL2_OBJS) $(OBJDIR)/sdl2alias.ld $(STDL)/libstdl-elf.a
+LINKCPU   = $(CPU)
+endif
 STDL_SRCS = $(wildcard $(STDL)/src/*.c $(STDL)/include/stdl/*.h \
                        $(STDL)/lib/xpad/src/*.c \
                        $(STDL)/addons/sdl2/src/*.c $(STDL)/addons/sdl2/src/*.h \
@@ -100,12 +127,32 @@ STDL_SRCS = $(wildcard $(STDL)/src/*.c $(STDL)/include/stdl/*.h \
 
 all: $(TARGET)
 
+ifeq ($(TOOLCHAIN),elf)
+$(STDL)/libstdl-elf.a: $(STDL_SRCS)
+	$(MAKE) -C $(STDL) libstdl-elf.a ELFFLAGS="$(CPU)"
+
+$(OBJDIR)/stdl/%.o: $(STDL)/%.c
+	@mkdir -p $(dir $@)
+	$(CC) $(SDL2_CFLAGS) -c -o $@ $<
+
+$(OBJDIR)/sdl2alias.ld: $(SDL2_OBJS)
+	$(CROSS)nm $(SDL2_OBJS) | awk '$$2 == "T" && $$3 ~ /^_stdl_/ \
+	    { print substr($$3, 2) " = " $$3 ";" }' | sort -u > $@
+
+$(OBJDIR)/stdl/addons/sdl2/src/c2px%.o: $(SDL2DIR)/src/c2px.c
+	@mkdir -p $(dir $@)
+	$(CC) $(SDL2_CFLAGS) -DSTDL_SDL2_XS=$* -c -o $@ $<
+else
 $(STDL_LIBS): $(STDL_SRCS)
 	$(MAKE) -C $(STDL) $(notdir $(STDL_LIBS))
+endif
 
 # gcc 4.6.4 stops with an internal error in fixup_reorder_chain on rts.c at
 # any optimisation level; it runs once, at start-up.
 $(OBJDIR)/Game/src/rts.o: CFLAGS += -O0
+
+# GAME_CFLAGS: extra flags for the game's C only, for comparisons.
+$(OBJDIR)/Game/src/%.o: CFLAGS += $(GAME_CFLAGS)
 
 $(OBJDIR)/%.o: %.c
 	@mkdir -p $(dir $@)
@@ -119,7 +166,7 @@ $(OBJDIR)/%.o: %.S
 # reading a crash's address); the program itself is stripped.
 $(TARGET): $(OBJS) $(STDL_LIBS)
 	@mkdir -p $(dir $@)
-	$(CC) -m68000 -o $(OBJDIR)/DUKE3D.SYM $(OBJS) $(STDL_LIBS) -lm
+	$(CC) $(LINKCPU) -o $(OBJDIR)/DUKE3D.SYM $(OBJS) $(STDL_LIBS) -lm
 	cp $(OBJDIR)/DUKE3D.SYM $@
 	$(CROSS)strip $@
 	$(CROSS)flags --mfastram --mfastload --mfastalloc $@

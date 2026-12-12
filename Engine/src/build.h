@@ -45,7 +45,17 @@
 	#define EXTERN extern
 #endif
 
+/*
+ * Every field of these three is at an offset of its own size, so packing
+ * them to 2 lays them out as packing to 1 does. On the 68030, GCC reads a
+ * field of a struct packed to 1 with a bitfield instruction (bfexts), as
+ * it may be at an odd address: much slower than a move.
+ */
+#ifdef __m68k__
+#pragma pack(2)
+#else
 #pragma pack(1)
+#endif
 
 /*
  * ceilingstat/floorstat:
@@ -139,6 +149,10 @@ typedef struct
 } spritetype;
 
 #pragma pack()
+
+typedef char build_sectortype_is_40[sizeof(sectortype) == 40 ? 1 : -1];
+typedef char build_walltype_is_32[sizeof(walltype) == 32 ? 1 : -1];
+typedef char build_spritetype_is_44[sizeof(spritetype) == 44 ? 1 : -1];
 
 EXTERN sectortype sector[MAXSECTORS];
 EXTERN walltype wall[MAXWALLS];

@@ -742,14 +742,66 @@ extern int32_t fpuasm;
 #define low32(a) (((a)&0xffffffff))
 #define high32(a) ((int)(((int64_t)(a)&(int64_t)0xffffffff00000000)>>32))
 
+#if defined(M68K_020) && !defined(BUILD_C_DIV)
+/* slopevlin's float without soft float. asm3 and asm1 are integers, and so
+   is every float of 2^24 and over, so the float sums are integer sums,
+   each rounded as a float is (to 24 bits, ties to even): the same values,
+   and so the same reciprocals, as the float's bits give. Checked against a
+   PC's floats over 291 million random steps, all the same. gcc 4.6's soft
+   float is not: 4 of DEMO3's 1582 frames came out otherwise with it. */
+#define SLOPE_INT 1
+static inline int32_t slope_round(int32_t v)
+{
+    uint32_t m = v < 0 ? -(uint32_t)v : (uint32_t)v, rem, half;
+    int sh;
+
+    if (m < (1u << 24))
+        return v;
+    sh = 8 - m68k_clz(m);
+    half = 1u << (sh - 1);
+    rem = m & ((half << 1) - 1);
+    m >>= sh;
+    if (rem > half || (rem == half && (m & 1)))
+        m++;
+    m <<= sh;
+    return v < 0 ? -(int32_t)m : (int32_t)m;
+}
+
+/* the float's sign, exponent and 11 bits after its leading one, as
+   slopevlin reads them, looked up in reciptable */
+static inline uint32_t slope_recip(int32_t a)
+{
+    uint32_t m, sign;
+    int n;
+
+    if (a == 0)
+        return (uint32_t)reciptable[0] >> 30;
+    sign = a < 0 ? 0xffffffffu : 0;
+    m = sign ? -(uint32_t)a : (uint32_t)a;
+    n = m68k_clz(m);
+    m <<= n;
+    return ((uint32_t)reciptable[(m >> 20) & 0x7ff] >> ((28 - n) & 31)) ^ sign;
+}
+#endif
+
 //FCS: Render RENDER_SLOPPED_CEILING_AND_FLOOR
 void slopevlin(intptr_t i1, uint32_t i2, intptr_t* i3, uint32_t index, int32_t i4, int32_t i5, int32_t i6)
 {
     bitwisef2i c;
 	uintptr_t ecx, eax, ebx, edx, esi;
 	uint32_t edi;
+#ifdef SLOPE_INT
+    int32_t step = slope_round(asm1), a;
+    int64_t sum = (int64_t)slope_round((int32_t)asm3) + step;
+    int sloping = (sum == (int32_t)sum);
+    float af = 0;
+    a = slope_round((int32_t)sum);
+    if (!sloping)
+        af = (float)(int32_t) asm3 + asm2_f;
+#else
 //This is so bad to cast asm3 to int then float :( !!!
     float a = (float)(int32_t) asm3 + asm2_f;
+#endif
     i1 -= slopemach_ecx;
     esi = i5 + low32((int64_t)globalx3 * (int64_t)(i2<<3));
     edi = i6 + low32((int64_t)globaly3 * (int64_t)(i2<<3));
@@ -759,10 +811,30 @@ void slopevlin(intptr_t i1, uint32_t i2, intptr_t* i3, uint32_t index, int32_t i
 		return;
 
     do {
+#ifdef SLOPE_INT
+        if (sloping)
+        {
+            eax = slope_recip(a);
+            sum = (int64_t)a + step;
+            if (sum == (int32_t)sum)
+                a = slope_round((int32_t)sum);
+            else
+            {
+                /* out of an int's range: the float from here on */
+                sloping = 0;
+                af = (float)a + asm2_f;
+            }
+            goto slope_have_recip;
+        }
+        c.f = af;
+        af += asm2_f;
+        eax = c.i;
+#else
 	    // -------------
 	    // All this is calculating a fixed point approx. of 1/a
 	    c.f = a;
 	    fpuasm = eax = c.i;
+#endif
 	    edx = (((int32_t)eax) < 0) ? 0xffffffff : 0;
 	    eax = eax << 1;
 	    ecx = (eax>>24);	//  exponent
@@ -771,13 +843,18 @@ void slopevlin(intptr_t i1, uint32_t i2, intptr_t* i3, uint32_t index, int32_t i
 	    eax = reciptable[eax/4];
 	    eax >>= (ecx&0x1f);
 	    eax ^= edx;
+#ifdef SLOPE_INT
+slope_have_recip:
+#endif
 	    // -------------
 	    edx = i2;
 	    i2 = eax;
 	    eax -= edx;
 	    ecx = low32((int64_t)globalx3 * (int64_t)eax);
 	    eax = low32((int64_t)globaly3 * (int64_t)eax);
+#ifndef SLOPE_INT
 	    a += asm2_f;
+#endif
 
 	    asm4 = ebx;
 	    ecx = ((ecx&0xffffff00)|(ebx&0xff));

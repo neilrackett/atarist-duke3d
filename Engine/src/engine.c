@@ -304,7 +304,11 @@ static inline int32_t int_float_bits(int32_t i)
         return 0;
     sign = (uint32_t)i & 0x80000000u;
     a = sign ? -(uint32_t)i : (uint32_t)i;
+#ifdef M68K_020
+    e = 31 - m68k_clz(a);
+#else
     e = 31 - __builtin_clz(a);
+#endif
     if (e <= 23)
         m = a << (23 - e);
     else

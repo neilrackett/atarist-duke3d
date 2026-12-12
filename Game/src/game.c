@@ -1296,6 +1296,10 @@ short inventory(spritetype *s)
 }
 
 
+#ifdef PORT_STDL
+#undef badguy
+#undef badguypic
+#endif
 short badguy(spritetype *s)
 {
 
@@ -1395,6 +1399,25 @@ short badguypic(short pn)
 
     return 0;
 }
+
+#ifdef PORT_STDL
+uint8_t badguy_table[MAXTILES];
+
+void badguy_init(void)
+{
+    int32_t i;
+    static uint8_t keep[MAXTILES];
+
+    /* the switch alone: actortype is asked as each call is made */
+    memcpy(keep, actortype, sizeof(keep));
+    memset(actortype, 0, sizeof(keep));
+    for (i = 0; i < MAXTILES; i++)
+        badguy_table[i] = (uint8_t)badguypic((short)i);
+    memcpy(actortype, keep, sizeof(keep));
+}
+#define badguy(s) badguypic((s)->picnum)
+#define badguypic(pn) (badguy_table[(pn)] | (actortype[(pn)] != 0))
+#endif
 
 
 
@@ -7744,6 +7767,7 @@ void Startup(void)
    CONFIG_ReadSetup();
 #ifdef PORT_STDL
    port_settings();
+   badguy_init();
 #endif
 
    compilecons();

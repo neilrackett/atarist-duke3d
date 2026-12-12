@@ -45,12 +45,16 @@ wait_log() {
   done
 }
 
+# A one-shot breakpoint on stdl_bench_finish runs the save: entering
+# the debugger that way finishes the profile, so the per-instruction
+# data is saved along with the callers.
+printf 'profile save %s\n' "$RUN/profile.txt" > "$RUN/save.cmd"
 if wait_log "timedemo start"; then
   echo "hatari-debug symbols prg" > "$FIFO"
   echo "hatari-debug profile on" > "$FIFO"
+  echo "hatari-debug b pc = _stdl_bench_finish :once :quiet :file $RUN/save.cmd" > "$FIFO"
   if wait_log "timedemo end"; then
-    echo "hatari-debug profile save $RUN/profile.txt" > "$FIFO"
-    sleep 5
+    sleep 10
   else
     echo "$0: no end" >&2
   fi

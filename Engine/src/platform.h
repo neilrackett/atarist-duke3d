@@ -29,6 +29,23 @@ unsigned int _swap32(unsigned int D);
 #define BUILDSWAP_INTEL32(x) (x)
 #endif
 
+/* A 68020 or later (gcc defines __mc68000__ for every 68k) */
+#if defined(__m68k__) && (defined(__mc68020__) || defined(__mc68030__) || \
+    defined(__mc68040__) || defined(__mc68060__) || defined(__M68020__))
+#define M68K_020 1
+#endif
+
+#ifdef M68K_020
+/* Leading zeros of a 32-bit value (32 for 0) in one bfffo: GCC 4.6's
+   __builtin_clz calls libgcc's __clzsi2 instead. */
+static inline int m68k_clz(uint32_t x)
+{
+    int n;
+    __asm__ ("bfffo %1{#0:#0},%0" : "=d" (n) : "d" (x) : "cc");
+    return n;
+}
+#endif
+
 #endif  /* !defined _INCLUDE_PLATFORM_H_ */
 
 /* end of platform.h ... */

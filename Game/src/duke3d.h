@@ -283,7 +283,11 @@ enum USRHOOKS_Errors
 */
 
 #pragma pack(push)
+#ifdef __m68k__
+#pragma pack(2) /* the same layout, without bfexts (see build.h) */
+#else
 #pragma pack(1)
+#endif
 
 typedef struct
 {
@@ -293,6 +297,8 @@ typedef struct
 } input;
 
 #pragma pack(pop)
+
+typedef char duke_input_is_10[sizeof(input) == 10 ? 1 : -1];
 
 /* !!! FIXME: "sync" is defined in unistd.h ... :(  --ryan. */
 #define sync duke_sync
@@ -661,6 +667,16 @@ static inline short findplayer_inline(spritetype *s, int32_t *d)
     return findplayer(s, d);
 }
 #define findplayer(s, d) findplayer_inline((s), (d))
+
+/* badguy's switch as a table (badguy_init fills it from the switch), with
+   the CON's actortype, as the switch falls back to: some 200 times a tic. */
+extern uint8_t badguy_table[MAXTILES];
+void badguy_init(void);
+#define badguypic(pn) (badguy_table[(pn)] | (actortype[(pn)] != 0))
+#define badguy(s) badguypic((s)->picnum)
+
+/* decodescriptptr inline, for the CON's jumps, without its asserts */
+#define decodescriptptr(scptr) (script - (int32_t)(scptr))
 #endif
 
 #endif  // include-once header.

@@ -12,7 +12,12 @@
 | a register whose upper bytes are kept clear, so it indexes the palette
 | as a word.
 |
-| a.out symbols: C's names with a leading underscore.
+| C's names through SYM: a.out's with a leading underscore (gcc 4.6),
+| ELF's without (gcc 13).
+
+#define SYM_CAT2(a, b) a ## b
+#define SYM_CAT(a, b) SYM_CAT2(a, b)
+#define SYM(x) SYM_CAT(__USER_LABEL_PREFIX__, x)
 
 	.text
 
@@ -22,8 +27,8 @@
 | one), column i from bufplce[i] through palookupoffse[i], its place
 | vplce[i] stepping by vince[i] and written back after.
 	.even
-	.globl	_d030_vline4
-_d030_vline4:
+	.globl	SYM(d030_vline4)
+SYM(d030_vline4):
 	movem.l	%d2-%d7/%a2-%a5,-(%sp)
 	move.l	44(%sp),%a4		| rows
 	move.l	48(%sp),%a5		| dest
@@ -32,13 +37,13 @@ _d030_vline4:
 	moveq	#0,%d7			| column * 4
 	moveq	#0,%d4			| texel, upper bytes clear
 .Lv4col:
-	lea	_vplce,%a3
+	lea	SYM(vplce),%a3
 	move.l	(%a3,%d7.l),%d0
-	lea	_vince,%a3
+	lea	SYM(vince),%a3
 	move.l	(%a3,%d7.l),%d1
-	lea	_bufplce,%a3
+	lea	SYM(bufplce),%a3
 	move.l	(%a3,%d7.l),%a0
-	lea	_palookupoffse,%a3
+	lea	SYM(palookupoffse),%a3
 	move.l	(%a3,%d7.l),%a1
 	move.l	%d7,%d3
 	lsr.l	#2,%d3
@@ -53,7 +58,7 @@ _d030_vline4:
 	move.b	(%a1,%d4.w),(%a2)
 	add.l	%d6,%a2
 	dbra	%d5,.Lv4pix
-	lea	_vplce,%a3
+	lea	SYM(vplce),%a3
 	move.l	%d0,(%a3,%d7.l)
 	addq.l	#4,%d7
 	cmp.l	#16,%d7
@@ -65,8 +70,8 @@ _d030_vline4:
 |
 | mvlineasm4: vlineasm4 with texel 255 left undrawn (masked walls).
 	.even
-	.globl	_d030_mvline4
-_d030_mvline4:
+	.globl	SYM(d030_mvline4)
+SYM(d030_mvline4):
 	movem.l	%d2-%d7/%a2-%a5,-(%sp)
 	move.l	44(%sp),%a4
 	move.l	48(%sp),%a5
@@ -75,13 +80,13 @@ _d030_mvline4:
 	moveq	#0,%d7
 	moveq	#0,%d4
 .Lm4col:
-	lea	_vplce,%a3
+	lea	SYM(vplce),%a3
 	move.l	(%a3,%d7.l),%d0
-	lea	_vince,%a3
+	lea	SYM(vince),%a3
 	move.l	(%a3,%d7.l),%d1
-	lea	_bufplce,%a3
+	lea	SYM(bufplce),%a3
 	move.l	(%a3,%d7.l),%a0
-	lea	_palookupoffse,%a3
+	lea	SYM(palookupoffse),%a3
 	move.l	(%a3,%d7.l),%a1
 	subq.l	#1,%a1			| the texel comes plus one
 	move.l	%d7,%d3
@@ -100,7 +105,7 @@ _d030_mvline4:
 .Lm4skip:
 	add.l	%d6,%a2
 	dbra	%d5,.Lm4pix
-	lea	_vplce,%a3
+	lea	SYM(vplce),%a3
 	move.l	%d0,(%a3,%d7.l)
 	addq.l	#4,%d7
 	cmp.l	#16,%d7
@@ -115,8 +120,8 @@ _d030_mvline4:
 | vlineasm1: one column of count pixels (none if count <= 0); returns
 | the place after them.
 	.even
-	.globl	_d030_vline1
-_d030_vline1:
+	.globl	SYM(d030_vline1)
+SYM(d030_vline1):
 	movem.l	%d2-%d6/%a2,-(%sp)
 	move.l	28(%sp),%d1		| vince
 	move.l	32(%sp),%a1		| palette
@@ -147,8 +152,8 @@ _d030_vline1:
 |
 | mvlineasm1: vlineasm1 with texel 255 left undrawn.
 	.even
-	.globl	_d030_mvline1
-_d030_mvline1:
+	.globl	SYM(d030_mvline1)
+SYM(d030_mvline1):
 	movem.l	%d2-%d6/%a2,-(%sp)
 	move.l	28(%sp),%d1
 	move.l	32(%sp),%a1
@@ -186,8 +191,8 @@ _d030_mvline1:
 | bits) | (i4 >> (32 - bits))], through pal (the shade's palette);
 | i5 steps down by step5 (asm1) and i4 by step4 (asm2).
 	.even
-	.globl	_d030_hline
-_d030_hline:
+	.globl	SYM(d030_hline)
+SYM(d030_hline):
 	movem.l	%d2-%d7/%a2-%a4,-(%sp)
 	move.l	40(%sp),%d7		| count
 	move.l	44(%sp),%a1		| palette
