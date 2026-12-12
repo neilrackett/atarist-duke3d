@@ -53,6 +53,8 @@ typedef char sc_gotpic_fits[sizeof(gotpic) <= MD_GOTPIC_BYTES ? 1 : -1];
 int sc_write(long cmd, const void *buf, long bytes, long d3, long d4, long d5);
 void sc_copy_double(const void *src, void *dst, long rows, long words,
                     long srcskip, long dstskip, const unsigned short *dbl);
+void sc_copy_double030(const void *src, void *dst, long rows, long words,
+                       long srcskip, long dstskip, const unsigned short *dbl);
 unsigned long sc_cacr_swap(unsigned long keep, unsigned long set);
 void sc_cacr_put(unsigned long value);
 
@@ -520,9 +522,23 @@ static uint16_t rec[MD_FRAME_MAX_BYTES / 2];
 static int recn;
 
 /* the sectors and walls as last sent */
-static sectortype sh_sector[MAXSECTORS];
-static walltype *sh_wall;
-static int sh_walls;
+/* the sectors and walls as last sent, a hash each: a copy of the walls
+   would want 256K, which an ST's build has not to spare */
+static uint32_t sh_sector[MAXSECTORS];
+static uint32_t sh_wall[MAXWALLS];
+
+static uint32_t hash_words(const void *p, int longs)
+{
+	const uint32_t *l = p;
+	uint32_t h = 0x9E3779B9UL;
+
+	while (longs--)
+		h = ((h << 5) | (h >> 27)) ^ (*l++ * 0x01000193UL);
+	return h;
+}
+
+#define SECTOR_HASH(s)	hash_words(&sector[s], sizeof(sectortype) / 4)
+#define WALL_HASH(w)	hash_words(&wall[w], sizeof(walltype) / 4)
 static int sweep_sector, sweep_wall;
 
 /* the last frame's sectors drawn, from the cartridge */
@@ -538,8 +554,19 @@ static int32_t if_pitch, if_w, if_h;
 static unsigned long st_frames, st_wait, st_render, st_words, st_sprites;
 static unsigned short st_ovf;
 
-static const uint16_t *lv_buf;
 static long lv_words;
+static uint16_t lv_part[MD_CMD_MAX_BYTES / 2];
+
+/* the map's words, the sectors then the walls, as MAP sends them */
+static void map_words(uint16_t *dst, long first, long n)
+{
+	const long sw = numsectors * (long)MD_SECTOR_WORDS;
+	long k;
+
+	for (k = 0; k < n; k++, first++)
+		dst[k] = first < sw ? ((const uint16_t *)sector)[first]
+		                    : ((const uint16_t *)wall)[first - sw];
+}
 static int lv_state;
 
 #define SET_BIT(b, i)	((b)[(i) >> 4] |= (uint16_t)(1u << ((i) & 15)))
@@ -559,7 +586,8 @@ static long send_level(void)
 		n = lv_words - first;
 		if (n > MD_CMD_MAX_BYTES / 2)
 			n = MD_CMD_MAX_BYTES / 2;
-		rc = ask(MD_CMD_MAP, lv_buf + first, n * 2, first, lv_words, 5);
+		map_words(lv_part, first, n);
+		rc = ask(MD_CMD_MAP, lv_part, n * 2, first, lv_words, 5);
 	}
 	for (first = 0; first < MD_LV_WORDS && !rc; first += n)
 	{
@@ -605,7 +633,6 @@ void sc_level(void)
 {
 	char text[MD_RESULT_SIZE];
 	md_sum_t s = {0, 0};
-	uint16_t *map;
 	long words;
 	int i, j;
 
@@ -617,25 +644,13 @@ void sc_level(void)
 
 	/* the map as it is now, which the shadows start as */
 	words = numsectors * (long)MD_SECTOR_WORDS + numwalls * (long)MD_WALL_WORDS;
-	if (sh_walls < numwalls)
-	{
-		free(sh_wall);
-		sh_wall = malloc(numwalls * sizeof(walltype));
-		sh_walls = sh_wall ? numwalls : 0;
-	}
-	map = malloc(words * 2);
-	if (sh_wall == NULL || map == NULL)
-	{
-		free(map);
-		sc_fail("no memory for the map");
-		return;
-	}
-	memcpy(sh_sector, sector, numsectors * sizeof(sectortype));
-	memcpy(sh_wall, wall, numwalls * sizeof(walltype));
-	memcpy(map, sector, numsectors * sizeof(sectortype));
-	memcpy(map + numsectors * MD_SECTOR_WORDS, wall,
-	       numwalls * sizeof(walltype));
-	md_sum_words(&s, map, (unsigned)words);
+	for (i = 0; i < numsectors; i++)
+		sh_sector[i] = SECTOR_HASH(i);
+	for (i = 0; i < numwalls; i++)
+		sh_wall[i] = WALL_HASH(i);
+	md_sum_words(&s, (const uint16_t *)sector,
+	             numsectors * (unsigned)MD_SECTOR_WORDS);
+	md_sum_words(&s, (const uint16_t *)wall, numwalls * (unsigned)MD_WALL_WORDS);
 	sweep_sector = sweep_wall = 0;
 
 	/* the request: the map's tiles first, then the rest it can show */
@@ -674,10 +689,8 @@ void sc_level(void)
 			want_tile(0, i);
 	memset(gotpic, 0, sizeof(gotpic));
 
-	lv_buf = map;
 	lv_words = words;
 	Supexec(send_level);
-	free(map);
 
 	if (lv_state == MD_PACK_READY && sc_packid)
 	{
@@ -750,21 +763,23 @@ static void gather_sectors(short sect)
 
 static void send_sector(int s)
 {
-	if (memcmp(&sector[s], &sh_sector[s], sizeof(sectortype)) &&
-	    recn + 2 + MD_SECTOR_WORDS <= DIFF_WORDS)
+	uint32_t h = SECTOR_HASH(s);
+
+	if (h != sh_sector[s] && recn + 2 + MD_SECTOR_WORDS <= DIFF_WORDS)
 	{
 		put_rec(MD_REC_SECTOR, &sector[s], MD_SECTOR_WORDS, 1, s);
-		sh_sector[s] = sector[s];
+		sh_sector[s] = h;
 	}
 }
 
 static void send_wall(int w)
 {
-	if (memcmp(&wall[w], &sh_wall[w], sizeof(walltype)) &&
-	    recn + 2 + MD_WALL_WORDS <= DIFF_WORDS)
+	uint32_t h = WALL_HASH(w);
+
+	if (h != sh_wall[w] && recn + 2 + MD_WALL_WORDS <= DIFF_WORDS)
 	{
 		put_rec(MD_REC_WALL, &wall[w], MD_WALL_WORDS, 1, w);
-		sh_wall[w] = wall[w];
+		sh_wall[w] = h;
 	}
 }
 
@@ -914,7 +929,16 @@ static long collect_frame(void)
 	    STATUS[MD_ST_VIEW_H] == fr_h)
 	{
 		words = fr_w >> 1;
-		if (((uintptr_t)fr_dst & 1) == 0)
+		/* the data cache on for the copy, emptied first: each of the
+		   view's words is read once, so none can be stale, and the
+		   table is read from the cache. Off again for the polling. */
+		if (sc_cpu >= 20)
+			sc_cacr_put(bus_cacr | CACR_CD);
+		if (((uintptr_t)fr_dst & 1) == 0 && sc_cpu >= 20)
+			sc_copy_double030(src, fr_dst, fr_h, words,
+			                  MD_VIEW_PITCH - words * 2,
+			                  fr_pitch - words * 4, dbl);
+		else if (((uintptr_t)fr_dst & 1) == 0)
 			sc_copy_double(src, fr_dst, fr_h, words,
 			               MD_VIEW_PITCH - words * 2, fr_pitch - words * 4,
 			               dbl);
@@ -932,6 +956,8 @@ static long collect_frame(void)
 				fr_dst[y * fr_pitch + 2 * (fr_w - 1)] =
 				fr_dst[y * fr_pitch + 2 * (fr_w - 1) + 1] =
 					src[y * MD_VIEW_PITCH + ((fr_w - 1) ^ 1)];
+		if (sc_cpu >= 20)
+			sc_cacr_swap(~CACR_ED, CACR_CD);
 	}
 	memcpy(sc_seen, (const void *)(MD_ROM4_BASE + MD_SEEN_OFFSET),
 	       sizeof(sc_seen));

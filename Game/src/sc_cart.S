@@ -24,6 +24,8 @@
 |     reads the RP2040's bytes swapped in each word), and goes to the
 |     screen as four, each pixel twice (dbl[p] = p * 0x101)
 |
+| void sc_copy_double030(...): the same, for a 68020 or later
+|
 | unsigned long sc_cacr_swap(unsigned long keep, unsigned long set)
 |     CACR = (CACR & keep) | set, and the old CACR
 | void sc_cacr_put(unsigned long value)
@@ -156,6 +158,37 @@ SYM(sc_copy_double):
 	move.w	(%a2,%d1.w),(%a1)+
 	move.w	(%a2,%d0.w),(%a1)+
 	moveq	#0,%d1
+	dbf	%d5,1b
+	add.l	%d3,%a0
+	add.l	%d4,%a1
+	subq.l	#1,%d7
+	bne.s	8b
+9:	movem.l	(%sp)+,%d2-%d7/%a2-%a3
+	rts
+
+| void sc_copy_double030(...)
+|     the same for a 68020 or later: the table indexed by a scaled word
+	.even
+	.globl	SYM(sc_copy_double030)
+SYM(sc_copy_double030):
+	movem.l	%d2-%d7/%a2-%a3,-(%sp)
+	move.l	CARG(0),%a0
+	move.l	CARG(1),%a1
+	move.l	CARG(2),%d7
+	ble.s	9f
+	move.l	CARG(3),%d6
+	ble.s	9f
+	subq.l	#1,%d6
+	move.l	CARG(4),%d3
+	move.l	CARG(5),%d4
+	move.l	CARG(6),%a2
+	moveq	#0,%d1
+8:	move.l	%d6,%d5
+1:	move.w	(%a0)+,%d0		| odd pixel high, even low
+	move.b	%d0,%d1			| d1's upper bytes stay clear
+	lsr.w	#8,%d0
+	move.w	(%a2,%d1.w*2),(%a1)+
+	move.w	(%a2,%d0.w*2),(%a1)+
 	dbf	%d5,1b
 	add.l	%d3,%a0
 	add.l	%d4,%a1

@@ -106,6 +106,8 @@ ifeq ($(SIDECART),1)
 GAME_SRCS += Game/src/sc_duke.c
 ASM_SRCS  += Game/src/sc_cart.S
 CFLAGS    += -DSIDECART -Isidecart/include
+# its 68030 loop beside the 68000's, chosen at run time
+$(OBJDIR)/Game/src/sc_cart.o: CPU = -m68030
 endif
 
 SRCS = $(ENGINE_SRCS) $(GAME_SRCS)
