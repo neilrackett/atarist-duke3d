@@ -349,6 +349,22 @@ int display_st_colours(const uint8_t *map, const uint8_t *rgb)
 	return STDL_SDL2_SetSTColours(renderer, map, c);
 }
 
+/* an ST's screen: the box (x1 to x2, y1 to y2, whole groups) sc_duke.c
+   writes its planes into itself, which STDL then leaves alone on every
+   page; none with x1 > x2. 0, or -1 if STDL took no box */
+int display_own_box(int x1, int y1, int x2, int y2)
+{
+	SDL_Rect r;
+
+	if (x1 > x2)
+		return STDL_SDL2_SetOwnBox(renderer, NULL);
+	r.x = x1;
+	r.y = y1;
+	r.w = x2 - x1 + 1;
+	r.h = y2 - y1 + 1;
+	return STDL_SDL2_SetOwnBox(renderer, &r);
+}
+
 /* the screen cleared, for sc_duke.c: on an ST's screen, whose every
    copy is compared, the next copies then converted where they differ
    from the clear */

@@ -1369,6 +1369,9 @@ static int pl_planes = 8;
 static int pb_on;
 static int32_t pb_x1, pb_y1, pb_x2, pb_y2;
 static int pl_dirty = 2;
+/* an ST's: pb_x1 to pb_y2 is the game's own box on STDL's pages, which
+   STDL neither converts, clears nor catches up */
+static int pl_owned;
 
 /* this frame: the groups of each of the screen's rows the TT drew small
    into, filled with 255 first, and the rows they are in */
@@ -1485,7 +1488,7 @@ static int planes_onto_page(unsigned short seq)
 	uint8_t *dst, *also = NULL;
 
 	dst = page_origin(scr->pixels, scr) + pl_y1 * (long)scr->stride + x;
-	if (pl_dirty > 0 && shown != NULL && shown != scr->pixels)
+	if (pl_dirty > 0 && !pl_owned && shown != NULL && shown != scr->pixels)
 	{
 		also = page_origin((uint8_t *)shown, scr) +
 		       pl_y1 * (long)scr->stride + x;
@@ -2010,9 +2013,11 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
  */
 
 /* display.c: the 16 (rgb, 0-255) and the map onto them to STDL, or with
-   map NULL STDL's own again; and a clear of the screen */
+   map NULL STDL's own again; a clear of the screen; and the box the
+   planes go into, STDL's no more (none with x1 > x2) */
 int display_st_colours(const uint8_t *map, const uint8_t *rgb);
 void display_clear(void);
+int display_own_box(int x1, int y1, int x2, int y2);
 
 static const uint8_t *st_basep;	/* the palette the map is made from */
 static uint8_t st_base[768];	/* and as it was then, 0-63 */
@@ -2399,7 +2404,26 @@ static int send(void)
 	return 1;
 }
 
+static int present_planes(int *fresh);
+
+/* display.c's present: 1 if the view went onto the page as planes, or 0
+   for STDL to convert the screen, the view's box STDL's again then (its
+   groups converted at their next copy) */
 int sc_present_planes(int *fresh)
+{
+	const int r = present_planes(fresh);
+
+#ifndef M68K_020
+	if (!r && pl_owned)
+	{
+		display_own_box(1, 0, 0, 0);
+		pl_owned = 0;
+	}
+#endif
+	return r;
+}
+
+static int present_planes(int *fresh)
 {
 	STDL_Surface *scr = STDL_GetVideoSurface();
 	int32_t x1, y1, x2, y2;
@@ -2432,12 +2456,23 @@ int sc_present_planes(int *fresh)
 	}
 	if (pl && pl_planes == 4)
 	{
+		/* the view's box the game's own on every page, before the planes
+		   go in: STDL leaves it, so no page owes it, and converts the
+		   groups a smaller box gives back at their next copy */
+		if (!pl_owned || pb_x1 != x1 || pb_y1 != y1 || pb_x2 != x2 ||
+		    pb_y2 != y2)
+		{
+			const int was = pl_owned;
+			pl_owned = display_own_box(x1, y1, x2, y2) == 0;
+			if (was && !pl_owned)
+				display_own_box(1, 0, 0, 0);
+		}
 		if (!st_colours())
 			return 0;
-		/* an ST's screen compares every copy, with no way to turn it off
-		   for the groups the planes leave: a clear first, which the
-		   copies then differ from */
-		if (*fresh)
+		/* without the box, an ST's screen compares every copy, with no
+		   way to turn it off for the groups the planes leave: a clear
+		   first, which the copies then differ from */
+		if (*fresh && !pl_owned)
 		{
 			display_clear();
 			*fresh = 0;
