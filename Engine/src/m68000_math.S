@@ -78,8 +78,43 @@ SYM(m68k_smul64):
 | int32_t m68k_div64(int64_t n, int32_t d)
 |
 | (int32_t)(n / d), truncated toward 0 as C's. When the quotient fits
-| 32 bits: by a divisor under 65536 two divu.w; by a larger, a bit at a
-| time. Otherwise (and d 0) libgcc's __divdi3, as the C was.
+| 32 bits: by a divisor under 65536 two divu.w; by a larger, two 16-bit
+| digits as Knuth's algorithm D has them, each guessed by a divu.w by the
+| divisor's top 16 bits once it is shifted up to bit 31, and put right
+| (at most twice, his theorem B). Otherwise (and d 0) libgcc's __divdi3,
+| as the C was.
+| m68k_div64's digit: the 48 bits of d0 and d1's low word by d2 (bit 31
+| set), d0 under d2, d4's low word d2's top half. The quotient into d3's
+| low word, the remainder into d0; d5 used.
+	.macro	DIGIT n
+	move.l	%d0,%d5
+	swap	%d5
+	cmp.w	%d4,%d5
+	bcc.s	.Lover\n		| the guess past 16 bits: 65536, too many
+	divu.w	%d4,%d0			| the guess, under its remainder
+	move.w	%d0,%d3
+	move.w	%d1,%d0			| the remainder, then the next word
+	move.w	%d3,%d5
+	mulu.w	%d2,%d5			| less the guess by d's low half
+	sub.l	%d5,%d0
+	bcc.s	.Ldone\n
+.Lfix\n:
+	subq.w	#1,%d3			| under 0: one fewer
+	add.l	%d2,%d0
+	bcc.s	.Lfix\n
+	bra.s	.Ldone\n
+.Lover\n:
+	clr.w	%d3			| 65536 of d off (d0's high word is d's)
+	swap	%d0
+	move.w	%d1,%d0
+	move.w	%d2,%d5
+	swap	%d5
+	clr.w	%d5
+	sub.l	%d5,%d0
+	bra.s	.Lfix\n
+.Ldone\n:
+	.endm
+
 	.even
 	.globl	SYM(m68k_div64)
 SYM(m68k_div64):
@@ -87,7 +122,7 @@ SYM(m68k_div64):
 	move.l	12(%sp),%d0		| n, high
 	move.l	16(%sp),%d1		| n, low
 	move.l	20(%sp),%d2		| d
-	beq.s	.Lslow
+	beq	.Lslow
 	move.l	%d0,%d3
 	eor.l	%d2,%d3
 	move.l	%d3,%a0			| the quotient's sign, bit 31
@@ -99,7 +134,7 @@ SYM(m68k_div64):
 	bpl.s	2f
 	neg.l	%d2
 2:	cmp.l	%d2,%d0
-	bcc.s	.Lslow			| the quotient over 32 bits
+	bcc	.Lslow			| the quotient over 32 bits
 	cmp.l	#0xFFFF,%d2
 	bhi.s	.Lbig
 	swap	%d0			| the high long's low half (its high is 0)
@@ -113,17 +148,51 @@ SYM(m68k_div64):
 	swap	%d3
 	move.w	%d0,%d3
 	move.l	%d3,%d0
-	bra.s	.Lsign
-.Lbig:	moveq	#31,%d3
-3:	add.l	%d1,%d1
+	bra	.Lsign
+.Lbig:	movem.l	%d4-%d5,-(%sp)
+	| d up to bit 31 and n with it, 8, 4, 2 and 1 at a time: still
+	| n's high long under d, and n under 2^64
+	cmp.l	#0x00FFFFFF,%d2
+	bhi.s	3f
+	lsl.l	#8,%d2
+	lsl.l	#8,%d0
+	rol.l	#8,%d1
+	move.b	%d1,%d0
+	clr.b	%d1
+3:	cmp.l	#0x0FFFFFFF,%d2
+	bhi.s	3f
+	lsl.l	#4,%d2
+	lsl.l	#4,%d0
+	rol.l	#4,%d1
+	moveq	#15,%d3
+	and.b	%d1,%d3
+	or.b	%d3,%d0
+	eor.b	%d3,%d1
+3:	cmp.l	#0x3FFFFFFF,%d2
+	bhi.s	3f
+	lsl.l	#2,%d2
+	lsl.l	#2,%d0
+	rol.l	#2,%d1
+	moveq	#3,%d3
+	and.b	%d1,%d3
+	or.b	%d3,%d0
+	eor.b	%d3,%d1
+3:	tst.l	%d2
+	bmi.s	3f
+	add.l	%d2,%d2
+	add.l	%d1,%d1
 	addx.l	%d0,%d0
-	bcs.s	4f
-	cmp.l	%d2,%d0
-	bcs.s	5f
-4:	sub.l	%d2,%d0
-	addq.w	#1,%d1
-5:	dbra	%d3,3b
-	move.l	%d1,%d0
+3:	move.l	%d2,%d4
+	swap	%d4			| d's top 16 bits, 0x8000 or more
+	| the high digit: n's top 48 bits (d0, then d1's high word) by d
+	swap	%d1
+	DIGIT	1
+	| the low digit: the remainder and d1's low word by d
+	swap	%d3			| the high digit up
+	swap	%d1
+	DIGIT	2
+	move.l	%d3,%d0
+	movem.l	(%sp)+,%d4-%d5
 .Lsign:	move.l	%a0,%d3
 	bpl.s	6f
 	neg.l	%d0

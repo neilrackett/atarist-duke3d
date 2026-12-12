@@ -68,8 +68,10 @@ void sc_copy_planes4(const void *src, void *dst, long rows, long bytes,
 /* an ST's small drawing over the view, draw_small's and merge4's */
 void sc_draw_tile(const void *src, long h, void *dst, long pitch, long cols,
                   long rows, const unsigned char *pal);
-void sc_merge4(const void *src, void *dst, uint32_t groups,
-               const uint32_t *spread);
+uint16_t *sc_merge4(const void *src, void *dst, uint32_t groups,
+                    const uint32_t *spread, uint16_t *keep,
+                    const void *base);
+void sc_replay4(const uint16_t *keep, long n, void *base);
 unsigned long sc_cacr_swap(unsigned long keep, unsigned long set);
 void sc_cacr_put(unsigned long value);
 
@@ -1201,6 +1203,10 @@ static int view_dest(uint8_t **dst, int32_t *pitch, int32_t *w, int32_t *h,
 	return 1;
 }
 
+#ifndef M68K_020
+static void rp_begin(void);
+#endif
+
 static int frame_planes(int32_t x, int32_t y, int32_t z, short ang,
                         int32_t horiz, short sect, int32_t smoothratio);
 
@@ -1400,6 +1406,9 @@ static int frame_planes(int32_t x, int32_t y, int32_t z, short ang,
 	if (pl_tilt)
 		st_tilts++;
 	pl_open = 1;
+#ifndef M68K_020
+	rp_begin();
+#endif
 	return 1;
 }
 
@@ -1610,6 +1619,114 @@ static void draw_small(int32_t x0, int32_t y0, short picnum, int32_t w,
 	}
 }
 
+#ifndef M68K_020
+/*
+ * The small draws again
+ *
+ * Text, the quotes at the top and the like, is the same from frame to
+ * frame for seconds at a time, and on a 68000 each of its characters
+ * costs about a millisecond to place, draw and merge. A frame's small
+ * draws at their own size (draw_small's) are kept, and what merge4 made
+ * of them, each group's mask and planes: a frame whose draws are the last
+ * frame's, in the same order, has those put onto its page (sc_replay4) in
+ * their place. Its draws are held back while they match; at the first
+ * that doesn't, or that is small but not at its own size, those held are
+ * drawn and the frame goes on as it would have.
+ */
+typedef struct
+{
+	int32_t sx, sy, z;
+	int16_t a, picnum;
+	int16_t cx1, cy1, cx2, cy2;
+	int8_t shade;
+	uint8_t pal, stat;
+	/* what sc_rotate made of them: the tile's top left, the box marked */
+	int32_t x0, y0;
+	int16_t mx1, my1, mx2, my2;
+} rp_draw;
+
+#define RP_DRAWS 96
+#define RP_GROUPS 1200		/* sc_merge4's, 6 words each */
+static rp_draw rp_draws[RP_DRAWS];
+static int rp_n;		/* this frame's so far */
+static int rp_last = -1;	/* the last frame's, its groups kept; -1 none */
+static int rp_held;		/* this frame's so far are those, held back */
+static int rp_lost;		/* this frame's aren't all in rp_draws */
+static uint16_t rp_groups[RP_GROUPS * 6];
+static long rp_ngroups;
+static unsigned long rp_makes;	/* st_makes they were kept at */
+static int32_t rp_was[12];	/* what else they depend on (rp_begin) */
+
+/* a planes frame begins: its draws held back while they match the last
+   frame's, if all they depend on is as it was */
+static void rp_begin(void)
+{
+	const int32_t now[12] = {pl_x1, pl_y1, pl_x2, pl_y2, pl_tilt, xdim,
+	                         ydim, xdimen, xdimenscale, yxaspect, xyaspect,
+	                         setviewcnt};
+
+	rp_held = rp_last >= 0 && !memcmp(now, rp_was, sizeof(now));
+	if (!rp_held)
+		rp_last = -1;
+	memcpy(rp_was, now, sizeof(now));
+	rp_n = 0;
+	rp_lost = 0;
+}
+
+/* those held drawn after all */
+static void rp_unhold(void)
+{
+	int i;
+
+	rp_held = 0;
+	for (i = 0; i < rp_n; i++)
+	{
+		const rp_draw *d = &rp_draws[i];
+		mark(d->mx1, d->my1, d->mx2, d->my2);
+		draw_small(d->x0, d->y0, d->picnum, tiles[d->picnum].dim.width,
+		           tiles[d->picnum].dim.height, d->shade, d->pal, d->stat,
+		           d->cx1, d->cy1, d->cx2, d->cy2);
+	}
+}
+
+/* a small draw at its own size, not the last frame's next */
+static void rp_keep(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
+                    int8_t shade, uint8_t pal, uint8_t stat, int32_t cx1,
+                    int32_t cy1, int32_t cx2, int32_t cy2, int32_t x0,
+                    int32_t y0, int32_t mx1, int32_t my1, int32_t mx2,
+                    int32_t my2)
+{
+	rp_draw *d;
+
+	if (rp_held)
+		rp_unhold();
+	if (rp_n == RP_DRAWS)
+	{
+		rp_lost = 1;
+		return;
+	}
+	d = &rp_draws[rp_n++];
+	d->sx = sx, d->sy = sy, d->z = z, d->a = a, d->picnum = picnum;
+	d->cx1 = (int16_t)cx1, d->cy1 = (int16_t)cy1;
+	d->cx2 = (int16_t)cx2, d->cy2 = (int16_t)cy2;
+	d->shade = shade, d->pal = pal, d->stat = stat;
+	d->x0 = x0, d->y0 = y0;
+	d->mx1 = (int16_t)mx1, d->my1 = (int16_t)my1;
+	d->mx2 = (int16_t)mx2, d->my2 = (int16_t)my2;
+	/* a clip past 16 bits: never the same as kept */
+	if (d->cx1 != cx1 || d->cy1 != cy1 || d->cx2 != cx2 || d->cy2 != cy2)
+		rp_lost = 1;
+}
+
+/* a small draw not at its own size: dorotatesprite's, after any held */
+static void rp_drop(void)
+{
+	if (rp_held)
+		rp_unhold();
+	rp_lost = 1;
+}
+#endif
+
 /* sc_rotate's scale and mulscales: on a 68000 each a call of some 300
    cycles and a 64-bit divide, where text at its own size on a 320x200
    screen asks only the cases that give a back exactly */
@@ -1666,6 +1783,24 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
 
 	if (!pl_open)
 		return 0;
+#ifndef M68K_020
+	const int32_t sx0 = sx, sy0 = sy, z0 = z;	/* as given, for rp_keep */
+
+	if (rp_held && rp_n < rp_last)
+	{
+		const rp_draw *d = &rp_draws[rp_n];
+		if (d->sx == sx && d->sy == sy && d->z == z && d->a == a &&
+		    d->picnum == picnum && d->shade == dashade &&
+		    d->pal == dapalnum && d->stat == dastat && d->cx1 == cx1 &&
+		    d->cy1 == cy1 && d->cx2 == cx2 && d->cy2 == cy2)
+		{
+			/* the last frame's next small draw: held back */
+			rp_n++;
+			st_small++;
+			return 1;
+		}
+	}
+#endif
 	viewtile = pl_tilt && picnum == MAXTILES - 2;
 
 	/* where the tile lands, as dorotatesprite (engine.c) has it */
@@ -1750,18 +1885,31 @@ int sc_rotate(int32_t sx, int32_t sy, int32_t z, short a, short picnum,
 	    (int32_t)(int16_t)(bx2 - bx1 + 1) * (int16_t)(by2 - by1 + 1) <=
 	    sc_small)
 	{
-		/* small and solid: the TT's, into groups of 255 */
-		uint32_t t = stdl_bench_now();
-		mark(bx1 > pl_x1 ? bx1 : pl_x1, by1 > pl_y1 ? by1 : pl_y1,
-		     bx2 < pl_x2 ? bx2 : pl_x2, by2 < pl_y2 ? by2 : pl_y2);
+		/* small and solid: the TT's, into groups of 255. At the tile's
+		   own size, the right way up and all on the view, as text is:
+		   drawn here, as dorotatesprite would, without its columns'
+		   set-up */
+		const int own = xv2 == 65536 && xv == 65536 && yv == 0 &&
+		                yv2 == 0 && z == 65536 && yxaspect == 65536 &&
+		                bx1 >= pl_x1 && bx2 <= pl_x2 && by1 >= pl_y1 &&
+		                by2 <= pl_y2;
+		const int32_t mx1 = bx1 > pl_x1 ? bx1 : pl_x1;
+		const int32_t my1 = by1 > pl_y1 ? by1 : pl_y1;
+		const int32_t mx2 = bx2 < pl_x2 ? bx2 : pl_x2;
+		const int32_t my2 = by2 < pl_y2 ? by2 : pl_y2;
+		uint32_t t;
+#ifndef M68K_020
+		if (own)
+			rp_keep(sx0, sy0, z0, a, picnum, dashade, dapalnum, dastat, cx1,
+			        cy1, cx2, cy2, x0, y0, mx1, my1, mx2, my2);
+		else
+			rp_drop();
+#endif
+		t = stdl_bench_now();
+		mark(mx1, my1, mx2, my2);
 		st_tunpack += stdl_bench_now() - t;
 		st_small++;
-		/* at the tile's own size, the right way up and all on the view,
-		   as text is: drawn here, as dorotatesprite would, without its
-		   columns' set-up */
-		if (xv2 == 65536 && xv == 65536 && yv == 0 && yv2 == 0 &&
-		    z == 65536 && yxaspect == 65536 && bx1 >= pl_x1 &&
-		    bx2 <= pl_x2 && by1 >= pl_y1 && by2 <= pl_y2)
+		if (own)
 		{
 			draw_small(x0, y0, picnum, w, h, dashade, dapalnum, dastat, cx1,
 			           cy1, cx2, cy2);
@@ -2172,17 +2320,37 @@ static void merge4(void)
 {
 	STDL_Surface *scr = STDL_GetVideoSurface();
 	uint8_t *page = page_origin(scr->pixels, scr);
+	uint16_t *keep = rp_groups;
 	int32_t y;
 
+	if (rp_held && rp_n == rp_last && rp_makes == st_makes &&
+	    pl_my1 > pl_my2)
+	{
+		/* the last frame's small draws: what they made, again */
+		sc_replay4(rp_groups, rp_ngroups, page);
+		rp_held = 0;
+		return;
+	}
+	if (rp_held)
+		rp_unhold();
 	for (y = pl_my1; y <= pl_my2; y++)
 	{
 		if (pl_marked[y])
-			sc_merge4(frameplace + ylookup[y], page + y * (long)scr->stride,
-			          pl_marked[y], st_spread);
+		{
+			/* a row's 20 groups at most */
+			if (keep != NULL && keep + 20 * 6 > rp_groups + RP_GROUPS * 6)
+				keep = NULL;
+			keep = sc_merge4(frameplace + ylookup[y],
+			                 page + y * (long)scr->stride, pl_marked[y],
+			                 st_spread, keep, page);
+		}
 		pl_marked[y] = 0;
 	}
 	pl_my1 = 200;
 	pl_my2 = -1;
+	rp_last = keep != NULL && !rp_lost ? rp_n : -1;
+	rp_ngroups = keep != NULL ? (keep - rp_groups) / 6 : 0;
+	rp_makes = st_makes;
 }
 #endif
 
@@ -2244,6 +2412,14 @@ int sc_present_planes(int *fresh)
 #endif
 	if (!pl)
 	{
+#ifndef M68K_020
+		/* a frame begun as planes and not shown so (each present ends
+		   the holding): its held draws into the TT's pixels after all,
+		   for STDL */
+		if (rp_held)
+			rp_unhold();
+		rp_last = -1;
+#endif
 		pb_on = 0;
 		pl_dirty = 2;
 		return 0;

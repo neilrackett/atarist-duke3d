@@ -41,8 +41,8 @@
 |     its groups) each to lines lines LINE4 bytes apart (2, or 1 for an
 |     odd last row), the next row lines lines on
 |
-| void sc_draw_tile(...), void sc_merge4(...): an ST's small drawing over
-|     the view (below)
+| void sc_draw_tile(...), sc_merge4(...), void sc_replay4(...): an ST's
+|     small drawing over the view (below)
 |
 | unsigned long sc_cacr_swap(unsigned long keep, unsigned long set)
 |     CACR = (CACR & keep) | set, and the old CACR
@@ -378,13 +378,17 @@ SYM(sc_draw_tile):
 9:	movem.l	(%sp)+,%d2-%d7/%a2-%a4
 	rts
 
-| void sc_merge4(const void *src, void *dst, unsigned long groups,
-|                const unsigned long *spread)
+| unsigned short *sc_merge4(const void *src, void *dst,
+|                           unsigned long groups,
+|                           const unsigned long *spread,
+|                           unsigned short *keep, const void *base)
 |     merge4's row (sc_duke.c): for each bit g of groups, the 16 pixels at
 |     src + 16 g (255 none) onto the four plane words at dst + 8 g, where
 |     spread[c] is colour c's pen with plane p's bit at bit 8 p. Each
 |     pixel's bits go into a long, a byte a plane, shifted up one a pixel:
-|     after 8 a byte is a plane's 8 pixels.
+|     after 8 a byte is a plane's 8 pixels. Each group with pixels kept
+|     at keep, if not NULL, for sc_replay4: its words' offset from base,
+|     its mask, then its planes 2 and 0, 3 and 1. keep after them back.
 
 	.macro	PIX4 acc
 	move.b	(%a0)+,%d0
@@ -407,11 +411,13 @@ SYM(sc_draw_tile):
 	.even
 	.globl	SYM(sc_merge4)
 SYM(sc_merge4):
-	movem.l	%d2-%d6/%a2,-(%sp)
-	move.l	28(%sp),%a0		| src
-	move.l	32(%sp),%a1		| dst
-	move.l	36(%sp),%d6		| groups
-	move.l	40(%sp),%a2		| spread
+	movem.l	%d2-%d6/%a2-%a4,-(%sp)
+	move.l	36(%sp),%a0		| src
+	move.l	40(%sp),%a1		| dst
+	move.l	44(%sp),%d6		| groups
+	move.l	48(%sp),%a2		| spread
+	move.l	52(%sp),%a3		| keep
+	move.l	56(%sp),%a4		| base
 	moveq	#0,%d0			| a pixel, its upper bytes clear
 1:	lsr.l	#1,%d6
 	bcs.s	2f
@@ -440,7 +446,15 @@ SYM(sc_merge4):
 	lsr.l	#8,%d3
 	and.l	#0x00FF00FF,%d3
 	or.l	%d3,%d2			| A3 B3 A1 B1: planes 3 and 1
-	MERGE4	%d5
+	move.l	%a3,%d1
+	beq.s	7f
+	move.l	%a1,%d1
+	sub.l	%a4,%d1
+	move.w	%d1,(%a3)+		| kept: where, the mask, the planes
+	move.w	%d4,(%a3)+
+	move.l	%d5,(%a3)+
+	move.l	%d2,(%a3)+
+7:	MERGE4	%d5
 	MERGE4	%d2
 	swap	%d5
 	swap	%d2
@@ -449,7 +463,36 @@ SYM(sc_merge4):
 	bra	1b
 8:	addq.l	#8,%a1
 	bra	1b
-9:	movem.l	(%sp)+,%d2-%d6/%a2
+9:	move.l	%a3,%d0
+	movem.l	(%sp)+,%d2-%d6/%a2-%a4
+	rts
+
+| void sc_replay4(const unsigned short *keep, long n, void *base)
+|     n groups sc_merge4 kept onto the planes at base again (n under
+|     65536)
+	.even
+	.globl	SYM(sc_replay4)
+SYM(sc_replay4):
+	movem.l	%d2-%d5/%a2,-(%sp)
+	move.l	24(%sp),%a0		| keep
+	move.l	28(%sp),%d3		| n
+	move.l	32(%sp),%a2		| base
+	subq.l	#1,%d3
+	bmi.s	9f
+	moveq	#0,%d0
+1:	move.w	(%a0)+,%d0
+	lea	(%a2,%d0.l),%a1
+	move.w	(%a0)+,%d4
+	move.l	(%a0)+,%d5
+	move.l	(%a0)+,%d2
+	MERGE4	%d5
+	MERGE4	%d2
+	swap	%d5
+	swap	%d2
+	MERGE4	%d5
+	MERGE4	%d2
+	dbf	%d3,1b
+9:	movem.l	(%sp)+,%d2-%d5/%a2
 	rts
 
 	.even
