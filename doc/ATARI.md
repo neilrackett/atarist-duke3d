@@ -52,8 +52,8 @@ Hatari 2.6 (cycle-exact, EmuTOS 1.4), in ms a frame and frames a second:
 | TT, `DUKE3DP.TOS` | 193.9 (5.2) | 158.0 (6.3) | 38.1 (26.2) |
 | Falcon, 16 MHz, no fast RAM | | 414.4 (2.4) | 92.0 (10.9) |
 | Falcon, `DUKE3DP.TOS` | | 407.3 (2.5) | 95.9 (10.4) |
-| STE, 8 MHz | | 4,558 (0.22) | 288.6 (3.5) |
-| Mega STE, 16 MHz with its cache | | 2,540 (0.39) | 172.3 (5.8) |
+| STE, 8 MHz | | 4,007 (0.25) | 267.2 (3.7) |
+| Mega STE, 16 MHz with its cache | | 2,197 (0.46) | 160.1 (6.2) |
 
 The accelerator's times are from EmuMD, whose RP2040 takes no time: on
 real hardware the RP2040 draws a frame while the Atari runs the next, so
@@ -102,12 +102,12 @@ atarist-rott's accelerator does:
   outside it was drawn on, copies none of it.
 
 So an ST converts nothing of the view either. A Mega STE's frame is then:
-- the game's logic, 82.3 ms a tic;
+- the game's logic, 76.0 ms a tic;
 - the frame's records and `animatesprites`, 27.6 ms;
 - the copy of the planes, 12.1 ms, 10 of it the copy itself at the
   bus's speed;
-- the small pictures over the view, 3.0 ms;
-- the status bar and the rest of `displayrest`, 17.3 ms;
+- the small pictures over the view, 3.2 ms;
+- the status bar and the rest of `displayrest`, 14.8 ms;
 - STDL's conversion of the rest of the screen, 3.0 ms;
 - and the rest of its work: sending the frame, the presents, and TOS.
 
@@ -124,17 +124,36 @@ Three things take 8.5 ms off a Mega STE's frame and 14 off an STE's:
 - The art cache's blocks are multiples of 16 bytes again ("The game
   logic"): 1.7 ms a frame on a Mega STE, 3.1 on an STE.
 
-Without the accelerator an ST's frame is a quarter shorter than it was,
-the same frames, and all of that from the cache's blocks: the multiplies
-alone made it 0.4% longer on an STE, the renderer's seldom fitting 16
-bits, and 2.4% on a Mega STE, most of that its cache meeting the code
-laid out differently (with the renderer's multiplies as before, it was
-longer still). A TT's and a Falcon's are 1% shorter.
+And four more take 12.2 ms off a Mega STE's frame (172.3 to 160.1) and
+21.4 off an STE's (288.6 to 267.2):
+- The collision's 32-bit multiplies (`clipmove`, `getzrange`,
+  `raytrace` and the tests they call), mostly of coordinates'
+  differences, are one inline `muls.w` when both factors fit 16 bits
+  (`MUL32`), where gcc 4.6 calls `__mulsi3`, 529 times a frame. And
+  `scale()` is one call (`m68k_scale`), whose division takes one digit
+  when the quotient fits 16 bits, as the collision's mostly do: 3.1 ms
+  a frame on a Mega STE, the logic 82.3 ms a tic to 78.9.
+- The text over the view is checked against the last frame's before
+  `rotatesprite` is called for it (`sc_held`), and `st_make`, which
+  chooses an ST's 16 colours again, stops weighing a pen once it is as
+  far as the next nearest: 5.4 ms.
+- With the accelerator, a level's load reads none of the view's tiles,
+  which the ST would only push out of its cache again (DEMO3 whole read
+  306 KB of tiles, against 2.2 MB), and the art cache is twice the size
+  ("An ST's RAM", below): 3.7 ms.
+
+Without the accelerator, the last four take 12% off an STE's frame and
+14% off a Mega STE's (from 4,558 and 2,540 ms). The three before took a
+quarter off, the same frames, all of it from the cache's blocks: the
+multiplies alone made it 0.4% longer on an STE, the renderer's seldom
+fitting 16 bits, and 2.4% on a Mega STE, most of that its cache meeting
+the code laid out differently (with the renderer's multiplies as
+before, it was longer still). A TT's and a Falcon's are 1% shorter.
 
 Sent as pixels for the Atari to convert, as an ST did before
 (`+scchunky`, in low detail), these 120 frames take 2,369 ms on an STE
 and 1,287 on a Mega STE, whose frame was 624 ms taking the view in and
-176 converting the screen; as planes, 288.6 and 172.3.
+176 converting the screen; as planes, 267.2 and 160.1.
 
 Duke also sets the palette again every frame an explosion is in sight,
 which on an ST cost a new 16 colours and STDL's pass over the palette,
@@ -185,15 +204,15 @@ scene might not keep up with 30 tics a second at all.
   the logic is 40 to 70% less than it was, and the logic is now a
   quarter to a third of a frame.
 - **An ST plays the game with the accelerator, slowly.** It needs 4 MB:
-  with 2 MB TOS says there is not enough memory. With 4 MB, 192 KB is
-  left for the art cache, so it loads tiles from the disk as it goes.
-  In Hatari, standing in E1L1, a tic's logic is 87 to 108 ms on an STE
-  and 52 to 68 on a Mega STE, about three and two times the 1/30 s it
-  has. Without the accelerator, an STE in low detail draws a picture
-  every 14 to 23 s, about 115 tics apart, the game at a quarter of its
-  speed. With it, the game runs one tic a frame, as on a TT: an STE
-  draws 5.6 frames a second and a Mega STE 9.0, the game at 19% and at
-  30% of its speed. A plain 8 MHz ST runs it as an STE does. Its
+  with 2 MB TOS says there is not enough memory. With 4 MB, 384 KB is
+  left for the art cache ("An ST's RAM"), so it loads tiles from the
+  disk as it goes. In Hatari, standing in E1L1, a tic's logic is 84 to
+  96 ms on an STE and 51 to 57 on a Mega STE, about 2.7 and 1.6 times
+  the 1/30 s it has. Without the accelerator, an STE in low detail
+  draws a picture every 11 to 20 s, about 86 tics apart, the game at a
+  quarter of its speed. With it, the game runs one tic a frame, as on a
+  TT: an STE draws 5.7 frames a second and a Mega STE 9.2, the game at
+  19% and at 31% of its speed. A plain 8 MHz ST runs it as an STE does. Its
   screen has 16 colours ("Known limits").
 
 No real Falcon has been timed: Hatari's Falcon is its TT at half the
@@ -272,7 +291,7 @@ actor's, effector's and sprite type's time to `LOGPROF.TXT` and each CON
 command's count to `CONPROF.TXT`.
 
 Tried and not kept:
-- **Collision.** `getzrange` and `clipmove` take 2.5 to 3.3 ms a tic
+- **Collision on a TT.** `getzrange` and `clipmove` take 2.5 to 3.3 ms a tic
   between them, but spread over their loops, which mostly wait on
   memory as they walk the sprites and walls round an actor (about 90
   cycles a sprite in `getzrange`). Hand-written, they might give a few
@@ -318,15 +337,63 @@ plays, which the demos and the checks rule out.
 
 On an ST with the accelerator, the view costs the Atari what it costs a
 TT: a copy at the bus's speed (12 ms a frame on a Mega STE, 17 on an
-STE) and no conversion. What is left is the game: its logic, 82 and 140
+STE) and no conversion. What is left is the game: its logic, 76 and 128
 ms a tic on a Mega STE and an STE in DEMO3's first 120 frames, two and a
-half to four times the 1/30 s a tic has, and its own work around the
-view, the frame's records with `animatesprites` (28 and 47 ms) and the
-status bar (17 and 28). `Engine/src/m68000_math.S` already does the
+quarter to nearly four times the 1/30 s a tic has, and its own work
+around the view, the frame's records with `animatesprites` (28 and 47
+ms) and the status bar (15 and 24). `Engine/src/m68000_math.S` already does the
 68000's multiplies and divides in fewer cycles than the compiler's
 calls, and the commonest inline. So an ST plays, but at 19% (an STE) to
-30% (a Mega STE) of the game's speed in play, and the logic is the
+31% (a Mega STE) of the game's speed in play, and the logic is the
 limit.
+
+## An ST's RAM
+
+Most STs have 4 MB, the least the game runs in, and what the program
+leaves of it is the art cache: the tiles in use, the rest read from the
+GRP as they are needed and pushed out again. On a 4 MB Mega STE in
+Hatari (EmuTOS 1.4) the 4 MB is:
+- the program's code, 931 KB, and its static data, 1,896 KB, most of it
+  the map (walls 256 KB, sprites 176 KB) and the actors' state
+  (`hittype`, 288 KB), sized to Duke's own limits so that any level
+  loads;
+- the screens, the shade tables and the translucency table, about
+  350 KB;
+- the art cache, 384 KB (320 KB with `+check`);
+- TOS, the program's stack, and 68 KB left free for what the game asks
+  for as it runs.
+
+The cache was 192 KB, and the logic check (`+check`, whose tables take
+64 KB of it) stopped in DEMO1 and DEMO3: `kdfread`'s five LZW buffers,
+120 KB held while it reads the demo, found no room between the tiles.
+What doubled it:
+- the cache's table of objects has 2,048 entries on a 68000, not 9,216
+  (110 KB), where a 4 MB ST's cache holds 60 to 120 objects; with every
+  entry in use a new object takes the space left over with it, rather
+  than the game stopping;
+- `MusicPtr`, 72,000 bytes never used, is gone, and the 32 KB a GRP not
+  known reads its CRC through is given back after;
+- `loadpics` steps back up to within 4 KB of what there is, where its
+  64 KB steps could leave up to 60 KB out;
+- the menus, the configuration and a level's loading, which a frame of
+  play never runs, are compiled for size on an ST: 23 KB less code.
+
+And two things no longer stop the game on a 4 MB ST: the tilted view's
+tile is the size the tilt draws (25 KB at half size, the accelerator's,
+not 100 KB), and a film larger than the whole cache, as the full game's
+are, is left out.
+
+There is no swapping to a hard disk or the SidecarT's SD card. A 68000
+has no MMU, so nothing can be paged out of RAM unseen, and the static
+data is the game's state, which the logic reads all of each tic. The
+art cache is already the part that lives on the disk. With the
+accelerator, the SidecarT keeps its own copy of the level's tiles on its
+SD card and draws the view from them, so the ST reads few: DEMO3
+whole, its level's load included, read 306 KB with a 192 KB cache. Serving those from the SidecarT too would save little, and the
+RP2040's RAM is full. Without the accelerator, a level's tiles (2 MB
+for E1L1) are several times the cache: the load and DEMO3's first 10
+frames read 864 KB. In Hatari the disk takes no time, but on a real one
+each frame also waits for its tiles.
 
 ## Known limits
 

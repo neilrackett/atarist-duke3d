@@ -160,8 +160,8 @@ frame and frames a second:
 | --- | --- | --- | --- |
 | TT, 32 MHz, TT-RAM | 167.6 (6.0) | 78.3 (12.8) | 51.2 (19.5) |
 | Falcon, 16 MHz, no fast RAM | 424.3 (2.4) | 190.2 (5.3) | 121.5 (8.2) |
-| STE, 8 MHz | 4,558 (0.22) | 2,369 (0.42) | 288.6 (3.5) |
-| Mega STE, 16 MHz with its cache | 2,540 (0.39) | 1,287 (0.78) | 172.3 (5.8) |
+| STE, 8 MHz | 4,007 (0.25) | 2,369 (0.42) | 267.2 (3.7) |
+| Mega STE, 16 MHz with its cache | 2,197 (0.46) | 1,287 (0.78) | 160.1 (6.2) |
 
 As planes, the TT no longer converts the view: STDL's conversion of the
 screen goes from 22 ms a frame to 1.4, and the view's copy is 8.9 ms.
@@ -177,10 +177,12 @@ frames.
 
 As planes, an ST converts nothing of the view either: its frame is the
 copy of the planes (12.1 ms on a Mega STE, 17.0 on an STE), the game's
-logic (82.3 and 139.5 ms a tic), the frame's records and
+logic (76.0 and 128.1 ms a tic), the frame's records and
 `animatesprites`, and the status bar. In play it too runs one tic a
-frame: standing in E1L1, an STE draws 5.6 frames a second and a Mega
-STE 9.0, the game at 19% and at 30% of its speed. Its logic is the
+frame: standing in E1L1, an STE draws 5.7 frames a second and a Mega
+STE 9.2, the game at 19% and at 31% of its speed. With the accelerator
+an ST reads few tiles of its own, and a 4 MB ST's art cache is 384 KB
+([doc/ATARI.md](../doc/ATARI.md), "An ST's RAM"). Its logic is the
 limit. [doc/ATARI.md](../doc/ATARI.md) has the rest, and
 what that means on a real TT.
 
