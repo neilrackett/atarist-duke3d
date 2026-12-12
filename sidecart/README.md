@@ -79,21 +79,25 @@ Mirrors and SE40's rooms over rooms are not drawn with the cartridge.
 
 ## Speed
 
-In Hatari, a TT at 32 MHz, the shareware `DEMO3.DMO`'s first 120 frames
-in low detail (one tic a frame, `+bench=1`):
+In Hatari, the shareware `DEMO3.DMO`'s first 120 frames in low detail (one
+tic a frame, `+bench=1`), ms a frame and frames a second:
 
-| | a frame | the view's part | frames a second |
-| --- | --- | --- | --- |
-| the Atari draws | 167.6 ms | 107.8 ms | 6.0 |
-| the Duke3D Accelerator draws | 81.1 ms | 21.8 ms | 12.3 |
+| | the Atari draws | the Duke3D Accelerator draws |
+| --- | --- | --- |
+| TT, 32 MHz, TT-RAM | 167.6 (6.0) | 78.3 (12.8) |
+| Falcon, 16 MHz, no fast RAM | 424.3 (2.4) | 190.2 (5.3) |
+| STE, 8 MHz | 5,985 (0.17) | 2,191 (0.46) |
 
-The rest of a frame is the game's logic (12.3 ms a tic), the weapon and
-status bar (15 ms), STDL's conversion of the screen (22 ms) and its
-other work. A real TT takes about 2.3 times Hatari's time (STDL's
-CPUCHK), so expect 5 to 6 frames a second there with the accelerator,
+On the TT the view's part of a frame goes from 107.8 ms to 18.8 (the
+copy, the records and `animatesprites`). The rest is the game's logic
+(12.4 ms a tic), the weapon and status bar (15 ms), STDL's conversion of
+the screen (22 ms) and its other work. A real TT takes about 2.3 times
+Hatari's time (STDL's CPUCHK), so expect 5 to 6 frames a second there,
 and fewer in play, where the game runs a tic for every 1/30 s that
 passes: a real TT's 28 ms of logic a tic leaves little for the rest. The
-logic, not the view, is the limit then.
+logic, not the view, is the limit then. An ST runs it, but can't play
+it: its logic alone is 216 ms a tic. [doc/ATARI.md](../doc/ATARI.md) has
+the rest.
 
 ## Building
 

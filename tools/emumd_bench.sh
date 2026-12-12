@@ -49,7 +49,7 @@ printf '%s\n' "$ARGS" > "$RUN/hd/DUKEARGS.TXT"
 
 case $MACHINE in
   tt)     MACHOPTS="--machine tt --memsize 4 --ttram 16 --addr24 off --monitor vga" ;;
-  falcon) MACHOPTS="--machine falcon --fpu none --memsize 14 --monitor vga" ;;
+  falcon) MACHOPTS="--machine falcon --fpu none --memsize 14 --ttram 0 --monitor vga" ;;
   st|ste|megaste) MACHOPTS="--machine $MACHINE --memsize 4" ;;
   *) echo "$0: unknown MACHINE $MACHINE" >&2; exit 2 ;;
 esac
