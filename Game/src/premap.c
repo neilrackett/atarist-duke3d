@@ -304,6 +304,13 @@ void cacheit(void)
     precachenecessarysounds();
 
     cachegoodsprites();
+#if defined(SIDECART) && !defined(M68K_020)
+    /* the cartridge draws the view: an ST draws none of its walls,
+       floors or sprites but by itself (a camera's), and its few hundred KB
+       of cache would only read them from the disk to push them out again */
+    if (sc_draws_views())
+        return;
+#endif
 
     for(i=0;i<numwalls;i++)
         if( tiles[wall[i].picnum].data == NULL)
@@ -374,12 +381,24 @@ void sc_mark_tiles(void)
 void docacheit(void)
 {
     int32_t i,j;
+#if defined(__m68k__) && !defined(M68K_020)
+    /* an ST's cache (384K with 4MB): no more than three quarters of it,
+       where the level's 2MB of tiles read in would each push out one read
+       before, for the disk's time; the rest load as the game draws them */
+    int32_t room = cachesize - (cachesize >> 2);
+#endif
 
     j = 0;
 
     for(i=0;i<MAXTILES;i++)
         if( (gotpic[i>>3]&(1<<(i&7))) && tiles[i].data == NULL)
     {
+#if defined(__m68k__) && !defined(M68K_020)
+        const int32_t size = (int32_t)tiles[i].dim.width * tiles[i].dim.height;
+        if (size > room)
+            continue;
+        room -= size;
+#endif
         loadtile((short)i);
         j++;
         if((j&7) == 0) getpackets();
