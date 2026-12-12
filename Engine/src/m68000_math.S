@@ -211,3 +211,35 @@ SYM(m68k_div64):
 	move.l	%d1,%d0			| the low long
 	movem.l	(%sp)+,%d2-%d3
 	rts
+
+| int32_t __mulsi3(int32_t a, int32_t b)
+|
+| libgcc's, which gcc calls for each 32-bit multiply on a 68000, takes
+| three 16-bit multiplies, about 250 cycles. The game's are mostly of
+| coordinates' differences, which fit 16 bits: then one muls.w, about 140.
+| Otherwise libgcc's three: a's high word by b's low, a's low by b's
+| high, their sum's low word up, and the low words' product.
+	.even
+	.globl	SYM(__mulsi3)
+SYM(__mulsi3):
+	move.l	4(%sp),%d0		| a
+	move.l	8(%sp),%d1		| b
+	movea.w	%d0,%a0
+	cmpa.l	%d0,%a0
+	bne.s	1f
+	movea.w	%d1,%a0
+	cmpa.l	%d1,%a0
+	bne.s	1f
+	muls.w	%d1,%d0
+	rts
+1:	move.w	4(%sp),%d0		| a's high word
+	mulu.w	10(%sp),%d0		| by b's low
+	move.w	6(%sp),%d1		| a's low word
+	mulu.w	8(%sp),%d1		| by b's high
+	add.w	%d1,%d0
+	swap	%d0
+	clr.w	%d0
+	move.w	6(%sp),%d1
+	mulu.w	10(%sp),%d1		| the low words
+	add.l	%d1,%d0
+	rts

@@ -5,7 +5,8 @@
  * File: m68000_math_test.c
  * Description: Engine/src/m68000_math.S against libgcc's C, on a 68000:
  * edge cases, 200,000 random multiplies and divides, then 100,000 divides
- * by divisors past 16 bits. tools/test/m68000_math.sh
+ * by divisors past 16 bits, and its __mulsi3 (which this program's own
+ * 32-bit multiplies call) against 16-bit multiplies. tools/test/m68000_math.sh
  * builds it and runs it in Hatari; it writes MATHTEST.LOG.
  */
 
@@ -16,6 +17,24 @@ int64_t m68k_smul64(int32_t a, int32_t b);
 int32_t m68k_div64(int64_t n, int32_t d);
 
 static uint32_t seed = 12345;
+
+/* a * b's low 32 bits from 16-bit multiplies, which gcc does inline: the
+   check of m68000_math.S's __mulsi3 */
+static uint32_t mul16s(uint32_t a, uint32_t b)
+{
+	const uint16_t ah = (uint16_t)(a >> 16), al = (uint16_t)a;
+	const uint16_t bh = (uint16_t)(b >> 16), bl = (uint16_t)b;
+	const uint32_t mid = (uint32_t)ah * bl + (uint32_t)al * bh;
+
+	return (uint32_t)al * bl + (mid << 16);
+}
+
+/* through a pointer, so gcc calls __mulsi3 and folds nothing */
+static int32_t (*volatile mulsi)(int32_t, int32_t);
+static int32_t mul32(int32_t a, int32_t b)
+{
+	return a * b;
+}
 
 static uint32_t rnd(void)
 {
@@ -48,6 +67,7 @@ int main(void)
 
 	if (log == NULL)
 		return 1;
+	mulsi = mul32;
 	for (i = 0; i < EDGES; i++)
 		for (j = 0; j < EDGES; j++)
 		{
@@ -56,6 +76,14 @@ int main(void)
 			{
 				if (bad++ < 20)
 					fprintf(log, "mul %ld %ld\n", (long)edge[i], (long)edge[j]);
+			}
+			n++;
+			if ((uint32_t)mulsi(edge[i], edge[j]) !=
+			    mul16s((uint32_t)edge[i], (uint32_t)edge[j]))
+			{
+				if (bad++ < 20)
+					fprintf(log, "mulsi3 %ld %ld\n", (long)edge[i],
+					        (long)edge[j]);
 			}
 			n++;
 			for (k = 0; k < EDGES; k++)
@@ -81,6 +109,12 @@ int main(void)
 			if (bad++ < 20)
 				fprintf(log, "mul %ld %ld\n", (long)a, (long)b);
 		}
+		if ((uint32_t)mulsi(a, b) != mul16s((uint32_t)a, (uint32_t)b))
+		{
+			if (bad++ < 20)
+				fprintf(log, "mulsi3 %ld %ld\n", (long)a, (long)b);
+		}
+		n++;
 		/* a quotient that fits, as scale() and divscale() ask: n's high
 		   long under d's */
 		num = (rnd() & 1) ? p : (int64_t)a << (rnd() % 32);
