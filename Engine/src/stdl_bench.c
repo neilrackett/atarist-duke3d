@@ -138,6 +138,17 @@ static uint32_t hash_pixels(const uint8_t *pixels, int w, int h, int pitch)
 	return hash;
 }
 
+void stdl_bench_alloc(void)
+{
+	if (!stdl_bench_check)
+		return;
+	if (td_tichash == NULL)
+		td_tichash = malloc(MAX_HASHES * sizeof(uint32_t));
+	/* +nodraw shows no frames */
+	if (td_frmhash == NULL && !stdl_bench_nodraw)
+		td_frmhash = malloc(MAX_HASHES * sizeof(uint32_t));
+}
+
 void stdl_bench_start(void)
 {
 	Uint32 convert, flip;
@@ -145,13 +156,7 @@ void stdl_bench_start(void)
 	if (td_running)
 		return;
 	td_running = 1;
-	if (stdl_bench_check)
-	{
-		td_tichash = malloc(MAX_HASHES * sizeof(uint32_t));
-		/* +nodraw shows no frames */
-		if (!stdl_bench_nodraw)
-			td_frmhash = malloc(MAX_HASHES * sizeof(uint32_t));
-	}
+	stdl_bench_alloc();
 	if (td_renderer != NULL)
 		STDL_SDL2_GetPresentTimes(td_renderer, &convert, &flip, 1);
 	memset(stdl_bench_acc, 0, sizeof(stdl_bench_acc));

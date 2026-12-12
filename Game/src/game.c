@@ -8297,6 +8297,7 @@ static void port_options(int *argc, char **argv)
 	}
 	*argc = j;
 	argv[j] = NULL;
+	stdl_bench_alloc();
 }
 
 /* the command line's settings over the configuration's */
