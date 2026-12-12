@@ -128,6 +128,17 @@ firmware: with a mismatch the Atari says so and draws the view itself.
 | `rp/src/md_pack.c` | The pack in flash |
 | `rp/src/duke/` | The Build engine's renderer (`r_engine.c`, `r_draw.c` from `Engine/src`), its walls in flash with the changed ones in RAM, its tiles in flash at full or half size, and its palette's shades made as they are used (`r_main.c`) |
 
+The RP2040's 264 KB of RAM is tight. 64 KB of it is the cartridge window
+the TT reads, whose two unread holes hold some of the renderer's tables.
+A 96 KB arena (`rp/src/include/md_arena.h`) holds the tiles' table while
+a level's pack is made. While frames are drawn, it holds the level's
+sectors, the walls that have changed and the pals' shades, sized to the
+level. The renderer's own tables are sized from the demos: 384 walls in
+view, where DEMO1 to DEMO3 want 81 at most, and room for 12 of the
+sprites' clipping edges a column, where they want under 5. A frame past
+them leaves walls out or clips sprites less, and the SidecarT line in
+`BENCH.LOG` says "ran out of" a non-zero value.
+
 ## Testing without hardware
 
 The firmware also builds for [EmuMD](https://github.com/neilrackett/emumd),
@@ -147,7 +158,8 @@ without, for example
 `tools/emumd_bench.sh demo3 "/dDEMO3.DMO +bench=1 +frames=120 +dump=100"`.
 EmuMD's RP2040 takes no time to draw, and its flash none to write, so it
 shows that the pictures are right, not how fast they come; the Atari's
-own times are right.
+own times are right. Nor does it use the RP2040's linker script, so only
+`make build` shows whether the firmware fits the RP2040's RAM.
 
 ## Licence
 

@@ -16,10 +16,13 @@
 #define ENGINE
 #include "r_build.h"
 #include "r_sqrt.h"
+#include "md_arena.h" /* where the largest tables go */
 
-#define MAXYSAVES ((MAXXDIM*MAXSPRITESONSCREEN)>>4)
-#define MAXNODESPERLINE 42   /* Warning: This depends on MAXYSAVES & MAXYDIM! */
-#define MAXWALLSB 512
+/* The frame's tables, sized for the RP2040's RAM: DEMO1-3 want at most 81
+   walls in view, 16 bunches and 750 saved columns. Past them a frame
+   leaves walls out or clips sprites less, and says so (r_overflows). */
+#define MAXYSAVES (MAXXDIM*12)
+#define MAXWALLSB 384
 #define SLOPALOOKUP 2048
 
 int32_t transarea = 0, beforedrawrooms = 1;
@@ -30,13 +33,14 @@ int32_t oxdimen = -1, oviewingrange = -1, oxyaspect = -1;
 /* Textured Map variables */
 static uint8_t  globalpolytype;
 
-intptr_t slopalookup[SLOPALOOKUP];
+intptr_t slopalookup[SLOPALOOKUP] MD_HOLE_A(slopalookup);
 
 const uint8_t *picsiz; /* the pack's */
 const short *sintable;
 int32_t lastageclock;
 
-static short radarang[1280], radarang2[MAXXDIM+1];
+static short radarang[1280] MD_HOLE_B(radarang);
+static short radarang2[MAXXDIM+1];
 uint8_t  pow2char[8] = {1,2,4,8,16,32,64,-128};
 int32_t pow2long[32] =
 {
@@ -68,16 +72,21 @@ typedef struct pvWall_s{
 pvWall_t pvWalls[MAXWALLSB];
 
 // bunchWallsList contains the list of walls in a bunch.
-static short bunchWallsList[MAXWALLSB];
+static short bunchWallsList[MAXWALLSB] MD_SCRATCH_X(bunchWallsList);
 
-static short bunchfirst[MAXWALLSB], bunchlast[MAXWALLSB];
+static short bunchfirst[MAXWALLSB] MD_HOLE_B(bunchfirst);
+static short bunchlast[MAXWALLSB] MD_SCRATCH_X(bunchlast);
 
 static short smost[MAXYSAVES], smostcnt;
 static short smoststart[MAXWALLSB];
-static uint8_t  smostwalltype[MAXWALLSB];
-static int32_t smostwall[MAXWALLSB], smostwallcnt = -1L;
+static uint8_t smostwalltype[MAXWALLSB] MD_SCRATCH_X(smostwalltype);
+static int32_t smostwall[MAXWALLSB] MD_HOLE_A(smostwall);
+static int32_t smostwallcnt = -1L;
+/* room for another of smostwall's, or the frame overflows */
+#define SMOSTWALL_ROOM() (smostwallcnt < MAXWALLSB || (r_overflows |= 1, 0))
 
-static short maskwall[MAXWALLSB], maskwallcnt;
+static short maskwall[MAXWALLSB] MD_HOLE_A(maskwall);
+static short maskwallcnt;
 static int32_t spritesx[MAXSPRITESONSCREEN];
 static int32_t spritesy[MAXSPRITESONSCREEN+1];
 static int32_t spritesz[MAXSPRITESONSCREEN];
@@ -366,6 +375,12 @@ static void scansector (short sectnum)
 
             /* If wall's NOT facing you */
             if (dmulscale32(xp1,yp2,-xp2,yp1) >= 0) goto skipitaddwall;
+
+            /* the table is full: its last is drawsprite's */
+            if (numscans >= MAXWALLSB-1) {
+                r_overflows |= 1;
+                goto skipitaddwall;
+            }
 
             // The wall is still not eligible for rendition: Let's do some more Frustrum culling !!
             if (xp1 >= -yp1){
@@ -2199,9 +2214,11 @@ static void drawalls(int32_t bunch)
 
             if (x >= x2)
             {
-                smostwall[smostwallcnt] = z;
-                smostwalltype[smostwallcnt] = 0;
-                smostwallcnt++;
+                if (SMOSTWALL_ROOM()) {
+                    smostwall[smostwallcnt] = z;
+                    smostwalltype[smostwallcnt] = 0;
+                    smostwallcnt++;
+                }
                 continue;
             }
         }
@@ -2296,7 +2313,7 @@ static void drawalls(int32_t bunch)
                 }
                 if ((cz[2] < cz[0]) || (cz[3] < cz[1]) || (globalposz < cz[4])){
                     i = x2-x1+1;
-                    if (smostcnt+i < MAXYSAVES){
+                    if (smostcnt+i < MAXYSAVES && SMOSTWALL_ROOM()){
                         smoststart[smostwallcnt] = smostcnt;
                         smostwall[smostwallcnt] = z;
                         smostwalltype[smostwallcnt] = 1;   /* 1 for umost */
@@ -2403,7 +2420,7 @@ static void drawalls(int32_t bunch)
                 }
                 if ((fz[2] > fz[0]) || (fz[3] > fz[1]) || (globalposz > fz[4])){
                     i = x2-x1+1;
-                    if (smostcnt+i < MAXYSAVES){
+                    if (smostcnt+i < MAXYSAVES && SMOSTWALL_ROOM()){
                         smoststart[smostwallcnt] = smostcnt;
                         smostwall[smostwallcnt] = z;
                         smostwalltype[smostwallcnt] = 2;   /* 2 for dmost */
@@ -2432,9 +2449,11 @@ static void drawalls(int32_t bunch)
                     if (x == x2){
                         smostwallcnt = startsmostwallcnt;
                         smostcnt = startsmostcnt;
-                        smostwall[smostwallcnt] = z;
-                        smostwalltype[smostwallcnt] = 0;
-                        smostwallcnt++;
+                        if (SMOSTWALL_ROOM()) {
+                            smostwall[smostwallcnt] = z;
+                            smostwalltype[smostwallcnt] = 0;
+                            smostwallcnt++;
+                        }
                     }
                 }
             }
@@ -2503,9 +2522,11 @@ static void drawalls(int32_t bunch)
                     dmost[x] = 0;
                     numhits--;
                 }
-            smostwall[smostwallcnt] = z;
-            smostwalltype[smostwallcnt] = 0;
-            smostwallcnt++;
+            if (SMOSTWALL_ROOM()) {
+                smostwall[smostwallcnt] = z;
+                smostwalltype[smostwallcnt] = 0;
+                smostwallcnt++;
+            }
 
         }
     }

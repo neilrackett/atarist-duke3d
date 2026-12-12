@@ -583,15 +583,9 @@ static void say(const char *how) {
 }
 
 uint8_t *md_arena(uint32_t *size) {
-#ifdef MDFW_VERSION
-  static uint8_t s_arena[MD_ARENA_MIN] __attribute__((aligned(8)));
+  static uint8_t s_arena[MD_ARENA_BYTES] __attribute__((aligned(8)));
   *size = sizeof(s_arena);
   return s_arena;
-#else
-  extern uint8_t __arena_start__[], __arena_end__[];
-  *size = (uint32_t)(__arena_end__ - __arena_start__);
-  return __arena_start__;
-#endif
 }
 
 static void build(void) {

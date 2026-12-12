@@ -171,8 +171,9 @@ extern const short *sintable; /* the pack's */
 EXTERN short numpalookups;
 /* A palookup: pal 0's in RAM, the others made from it and the pal's
    remap into a few slots in RAM as they are wanted (r_main.c), or NULL
-   for a pal that has none. A pointer stays good until R_PALSLOTS other
-   pals have been wanted since. */
+   for a pal that has none. A pointer stays good until 3 other pals have
+   been wanted since (R_PALSLOTS slots at most, 3 for the largest
+   levels). */
 #define R_PALSLOTS 4
 uint8_t *r_palookup(int pal);
 #define PALOOKUP(i) r_palookup(i)

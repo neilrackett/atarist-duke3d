@@ -27,33 +27,40 @@
 #include "r_build.h"
 #include "r_unpack.h"
 
-#ifndef MD_ARENA
 #include "md_arena.h"
-#endif
 
 #if MAXSECTORS != MD_MAX_SECTORS || MAXWALLS != MD_MAX_WALLS || \
     MAXSPRITESONSCREEN != MD_MAX_TSPRITES || MAXTILES != MD_MAX_TILES
 #error "r_build.h's limits are not the protocol's"
 #endif
 
-/* walls that may differ from the pack's at once */
-#define R_OVERLAY 768
 /* shades a palookup may have */
 #define R_MAXSHADES 32
+#define R_PALBYTES (R_MAXSHADES * 256u)
+/* the slots for the other pals' palookups: R_PALSLOTS if the pool keeps
+   R_POOL_WANT walls beside them, else R_MINSLOTS */
+#define R_MINSLOTS 3
+#define R_POOL_WANT 512
+/* the largest level Build allows, its sectors and its walls' overlay,
+   with pal 0's palookup and R_MINSLOTS slots, leaves a pool of 240 */
+#if MD_ARENA_BYTES < R_PALBYTES * (1 + R_MINSLOTS) + \
+    MD_MAX_SECTORS * 40u + MD_MAX_WALLS * 2u + 64u * 34u
+#error "MD_ARENA_BYTES is too small for the largest level"
+#endif
 
 /* ---- The level ---------------------------------------------------- */
 
-static sectortype s_sectors[MD_MAX_SECTORS] MD_ARENA(s_sectors);
-static uint16_t s_wall_ovr[MD_MAX_WALLS] MD_ARENA(s_wall_ovr);
-static walltype s_pool[R_OVERLAY] MD_ARENA(s_pool);
-static uint16_t s_free[R_OVERLAY] MD_ARENA(s_free);
-static unsigned s_nfree;
+/* All in the arena (md_arena.h), carved for each level by R_SetPack: the
+   sectors, a slot a wall, and the pool of the walls that differ from the
+   pack's, which gets what the palookups leave, MD_MAX_OVERLAY at most. */
+static uint16_t *s_free;
+static unsigned s_npool, s_nfree;
 static unsigned s_novl; /* walls in the pool */
 
-sectortype *sector = s_sectors;
+sectortype *sector;
 const walltype *wall_flash;
-uint16_t *wall_ovr = s_wall_ovr;
-walltype *wall_pool = s_pool;
+uint16_t *wall_ovr;
+walltype *wall_pool;
 
 const tile_t *tiles;
 int32_t r_numtiles;
@@ -67,8 +74,9 @@ static uint16_t s_ovf;
 
 /* ---- The palookups ------------------------------------------------ */
 
-static uint8_t s_pal0[R_MAXSHADES * 256] MD_ARENA(s_pal0);
-static uint8_t s_slot[R_PALSLOTS][R_MAXSHADES * 256] MD_ARENA(s_slot);
+static uint8_t *s_pal0; /* in the arena, as the slots are */
+static uint8_t *s_slot[R_PALSLOTS];
+static unsigned s_nslots;
 static int16_t s_slotpal[R_PALSLOTS];
 static uint32_t s_slotuse[R_PALSLOTS];
 static uint32_t s_palclock;
@@ -88,7 +96,7 @@ uint8_t *r_palookup(int pal) {
     uint8_t *d;
     int s, c;
     oldest = 0;
-    for (k = 1; k < R_PALSLOTS; k++)
+    for (k = 1; k < s_nslots; k++)
       if (s_slotuse[k] < s_slotuse[oldest]) oldest = k;
     if (s_slotpal[oldest] >= 0) s_slotof[s_slotpal[oldest]] = -1;
     d = s_slot[oldest];
@@ -153,6 +161,46 @@ void R_Init(void) {
   R_SetPack(NULL);
 }
 
+/* The arena for a level of numsectors and numwalls (see The level). */
+static bool carve(void) {
+  uint32_t size, used, rest;
+  uint8_t *a = md_arena(&size);
+  const uint32_t each = sizeof(walltype) + sizeof(uint16_t);
+  unsigned k;
+
+  s_pal0 = a;
+  used = R_PALBYTES;
+  sector = (sectortype *)(a + used);
+  used += (uint32_t)numsectors * sizeof(sectortype);
+  wall_ovr = (uint16_t *)(a + used);
+  used += ((uint32_t)numwalls * sizeof(uint16_t) + 3u) & ~3u;
+  if (used + R_MINSLOTS * R_PALBYTES + 64u * each > size) return false;
+  rest = size - used;
+  s_nslots = R_PALSLOTS;
+  while (s_nslots > R_MINSLOTS &&
+         rest < s_nslots * R_PALBYTES + R_POOL_WANT * each)
+    s_nslots--;
+  for (k = 0; k < s_nslots; k++, used += R_PALBYTES) s_slot[k] = a + used;
+  s_npool = (size - used) / each;
+  if (s_npool > MD_MAX_OVERLAY) s_npool = MD_MAX_OVERLAY;
+  wall_pool = (walltype *)(a + used);
+  s_free = (uint16_t *)(a + used + s_npool * sizeof(walltype));
+  return true;
+}
+
+/* A sector's walls and a wall's neighbours, so that no index the engine
+   follows leads out of the level's arrays. */
+static bool sector_ok(const sectortype *s) {
+  return s->wallptr >= 0 && s->wallnum >= 0 &&
+         s->wallptr + s->wallnum <= numwalls;
+}
+
+static bool wall_ok(const walltype *w) {
+  return w->point2 >= 0 && w->point2 < numwalls && w->nextwall >= -1 &&
+         w->nextwall < numwalls && w->nextsector >= -1 &&
+         w->nextsector < numsectors;
+}
+
 static bool inside(uint32_t ofs, uint32_t n) {
   return ofs >= MD_PACK_HEADER_BYTES && ofs <= s_hdr->size &&
          n <= s_hdr->size - ofs;
@@ -161,6 +209,7 @@ static bool inside(uint32_t ofs, uint32_t n) {
 bool R_SetPack(const uint8_t *pack) {
   const md_pack_header_t *h = (const md_pack_header_t *)pack;
   unsigned i;
+  bool ok;
 
   s_hdr = NULL;
   r_pack = NULL;
@@ -188,14 +237,24 @@ bool R_SetPack(const uint8_t *pack) {
     return false;
   }
 
-  r_pack = pack;
   numsectors = (short)h->numsectors;
   numwalls = (short)h->numwalls;
-  memcpy(s_sectors, pack + h->sectors, h->numsectors * sizeof(sectortype));
   wall_flash = (const walltype *)(pack + h->walls);
-  memset(s_wall_ovr, 0, sizeof(s_wall_ovr));
-  for (i = 0; i < R_OVERLAY; i++) s_free[i] = (uint16_t)(R_OVERLAY - 1 - i);
-  s_nfree = R_OVERLAY;
+  ok = carve();
+  for (i = 0; ok && i < h->numsectors; i++)
+    ok = sector_ok((const sectortype *)(pack + h->sectors) + i);
+  for (i = 0; ok && i < h->numwalls; i++) ok = wall_ok(&wall_flash[i]);
+  if (!ok) {
+    s_hdr = NULL;
+    numsectors = 0;
+    numwalls = 0;
+    return false;
+  }
+  r_pack = pack;
+  memcpy(sector, pack + h->sectors, h->numsectors * sizeof(sectortype));
+  memset(wall_ovr, 0, h->numwalls * sizeof(uint16_t));
+  for (i = 0; i < s_npool; i++) s_free[i] = (uint16_t)(s_npool - 1 - i);
+  s_nfree = s_npool;
   s_novl = 0;
 
   tiles = (const tile_t *)(pack + h->tiles);
@@ -232,12 +291,12 @@ static inline short tile_ok(short t) {
 }
 
 static void wall_set(int i, const walltype *w) {
-  uint16_t o = s_wall_ovr[i];
+  uint16_t o = wall_ovr[i];
   if (!memcmp(w, &wall_flash[i], sizeof(*w))) {
     /* as the pack has it again */
     if (o) {
       s_free[s_nfree++] = (uint16_t)(o - 1);
-      s_wall_ovr[i] = 0;
+      wall_ovr[i] = 0;
       s_novl--;
     }
     return;
@@ -248,10 +307,10 @@ static void wall_set(int i, const walltype *w) {
       return;
     }
     o = (uint16_t)(s_free[--s_nfree] + 1);
-    s_wall_ovr[i] = o;
+    wall_ovr[i] = o;
     s_novl++;
   }
-  s_pool[o - 1] = *w;
+  wall_pool[o - 1] = *w;
 }
 
 /* bits of the engine's, a byte each, into the window as the TT reads
@@ -287,10 +346,11 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
       case MD_REC_SECTOR:
         if (n != 1 + MD_SECTOR_WORDS) return false;
         if (r[0] < (uint16_t)numsectors) {
-          sectortype *s = &s_sectors[r[0]];
-          r_unpack_sector(r + 1, s);
-          s->ceilingpicnum = tile_ok(s->ceilingpicnum);
-          s->floorpicnum = tile_ok(s->floorpicnum);
+          sectortype sc;
+          r_unpack_sector(r + 1, &sc);
+          sc.ceilingpicnum = tile_ok(sc.ceilingpicnum);
+          sc.floorpicnum = tile_ok(sc.floorpicnum);
+          if (sector_ok(&sc)) sector[r[0]] = sc;
         }
         break;
       case MD_REC_WALL:
@@ -300,7 +360,7 @@ bool R_RenderFrame(const uint16_t *rec, uint32_t words, uint8_t *view,
           r_unpack_wall(r + 1, &wl);
           wl.picnum = tile_ok(wl.picnum);
           wl.overpicnum = tile_ok(wl.overpicnum);
-          wall_set(r[0], &wl);
+          if (wall_ok(&wl)) wall_set(r[0], &wl);
         }
         break;
       case MD_REC_SPRITE:

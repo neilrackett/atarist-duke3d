@@ -246,13 +246,6 @@ SECTIONS
     .bss  : {
         . = ALIGN(4);
         __bss_start__ = .;
-        /* MD/Duke: the arena (md_arena.h), the renderer's largest
-           buffers in one block, which md_build.c makes a level's pack in */
-        . = ALIGN(8);
-        __arena_start__ = .;
-        *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.bss.arena.*)))
-        . = ALIGN(8);
-        __arena_end__ = .;
         *(SORT_BY_ALIGNMENT(SORT_BY_NAME(.bss*)))
         *(COMMON)
         . = ALIGN(4);
@@ -358,10 +351,8 @@ SECTIONS
        aconfig_init keep 4 KB each and briefly copy their defaults: about
        9 KB at the peak) plus FatFs's LFN buffers. Short of that, main()
        goes back to Booster on every start, so fail the link instead. */
-    /* MD/Duke: md_arena.h's MD_ARENA_MIN, which a level is made in */
-    ASSERT(__arena_end__ - __arena_start__ >= 112 * 1024, "the arena is smaller than MD_ARENA_MIN (md_arena.h)")
 
-    ASSERT(__StackLimit - __end__ >= 11 * 1024, "heap too small for the settings at boot: free some RAM (see MD_CART_HOLE)")
+    ASSERT(__StackLimit - __end__ >= 11 * 1024, "heap too small for the settings at boot: free some RAM (see md_arena.h)")
 
     ASSERT( __binary_info_header_end - __logical_binary_start <= 256, "Binary info must be in first 256 bytes of the binary")
     /* todo assert on extra code */

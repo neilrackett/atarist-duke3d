@@ -87,7 +87,8 @@ practical ceiling of this design.
   - no mirrors and no SE40 rooms over rooms;
   - the view is one frame behind the game;
   - most tiles go to the RP2040 at half size: a level wants about 2 MB of art, and its flash has about 790 KB for it;
-  - views taller than 200 rows (320x240 with a large view) are drawn by the Atari.
+  - views taller than 200 rows (320x240 with a large view) are drawn by the Atari;
+  - the RP2040's RAM holds 384 walls in view, where the demos want 81 at most. A frame past that leaves walls out, and `BENCH.LOG`'s SidecarT line says it "ran out of" something.
 - **No sound or music:** they are stubbed out.
 - **The ST build** shows the screen in 16 colours from STDL's experimental
   68000 add-on, and its chunky frames (`+dump`) show stray magenta where
