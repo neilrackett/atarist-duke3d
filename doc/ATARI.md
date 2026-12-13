@@ -313,6 +313,18 @@ address. A 68030 reads a word there in two goes; a 68000 stops at the
 first, as an ST with more than 4 MB of ST-RAM did in the demos' LZW
 tables. The blocks are multiples of 16 again.
 
+And two that stopped `DUKE3DP.TOS` where the timedemo and play from
+`/v1 /l1` never go:
+- **`agecache`** ages a sixteenth of the art cache's objects every 8
+  tics, from where it left off down to the first and on from the last.
+  gcc 13 with PGO unrolled its loop, and after a wrap inside the unrolled
+  loop its count stepped past zero, to run for 2^32 objects. The logos,
+  with few objects in the cache, wrap often, and stopped there. It
+  wraps between runs of its loop now, ageing the same objects.
+- **The first episode's ending** read its 6 frames of the boss as 7,
+  past the end of their table, and gcc 13 warned that it was free to
+  compile that loop as it liked. It reads 6.
+
 `+state=N` writes the state the hash covers after tic N to `STATE.TXT`:
 two builds' at the first tic where their hashes part show what parted.
 Built with `EXTRA_CFLAGS=-DLOGIC_PROF`, the timedemo also writes each

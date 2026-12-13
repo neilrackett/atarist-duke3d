@@ -188,22 +188,36 @@ void suckcache (int32_t *suckptr)
 		}
 }
 
+/* Ages (cacnum>>4)+1 objects a call, from agecount down, wrapping to the
+   top. The wrap is between runs, not in the loop: gcc 13's unrolling of
+   the original loop, with its wrap inside, under PGO, counted past zero
+   after a wrap and ran for 2^32 objects (DUKE3DP.TOS hung in the logos,
+   where the cache holds few objects and wraps often). */
 void agecache(void)
 {
-	int32_t cnt;
-	uint8_t  ch;
+	int32_t n = cacnum, i = agecount, left, end;
+	uint8_t  ch, *lock;
 
-	if (agecount >= cacnum) agecount = cacnum-1;
-	assert(agecount >= 0);
+	if (n <= 0) return;
+	if (i >= n) i = n-1;
+	assert(i >= 0);
 
-	for(cnt=(cacnum>>4);cnt>=0;cnt--)
+	left = (n>>4)+1;
+	while (left > 0)
 	{
-		ch = (*cac[agecount].lock);
-		if (((ch-2)&255) < 198)
-			(*cac[agecount].lock) = (uint8_t ) (ch-1);
-
-		agecount--; if (agecount < 0) agecount = cacnum-1;
+		/* this run: from i down to end+1, at most to 0 */
+		end = (left <= i) ? i-left : -1;
+		left -= i-end;
+		for(;i>end;i--)
+		{
+			lock = cac[i].lock;
+			ch = *lock;
+			if (((ch-2)&255) < 198)
+				*lock = (uint8_t ) (ch-1);
+		}
+		if (i < 0) i = n-1;
 	}
+	agecount = i;
 }
 
 void reportandexit(char  *errormessage)

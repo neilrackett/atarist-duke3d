@@ -10375,7 +10375,7 @@ void dobonus(uint8_t  bonusonly)
 
                     // boss
                     if( totalclock > 390 && totalclock < 780 )
-                        for(t=0;t<35;t+=5) if( bossmove[t+2] && (totalclock%390) > bossmove[t] && (totalclock%390) <= bossmove[t+1] )
+                        for(t=0;t<(int32_t)(sizeof(bossmove)/sizeof(bossmove[0]));t+=5) if( bossmove[t+2] && (totalclock%390) > bossmove[t] && (totalclock%390) <= bossmove[t+1] )
                     {
                         if(t==10 && bonuscnt == 1) { sound(SHOTGUN_FIRE);sound(SQUISHED); bonuscnt++; }
                         rotatesprite(bossmove[t+3]<<16,bossmove[t+4]<<16,65536L,0,bossmove[t+2],0,0,2+8+16+64+128,0,0,xdim-1,ydim-1);
