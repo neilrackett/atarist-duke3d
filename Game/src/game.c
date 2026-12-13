@@ -8252,6 +8252,48 @@ static void args_from_file(int *argc, char ***argv)
  */
 static int port_detail = -1, port_size = -1, port_poison;
 
+#ifdef SIDECART
+/* +catchup=N: the most tics a frame runs with the accelerator, 0 for as
+   many as the clock owes (a second's at most). The game owes a tic every
+   1/30 s, but faketimerhandler() queues one a call, and the original's
+   drawing called it many times a frame: so it kept time, running every
+   tic owed before the next frame. With the accelerator the Atari's engine
+   draws almost nothing and calls it about once a frame, so the game ran
+   one tic a frame, in slow motion wherever a frame takes longer than a
+   tic. A 68000's tic takes longer than 1/30 s itself, so it keeps one a
+   frame; on a TT or a Falcon, the game keeps time up to N a frame and
+   slows down past it rather than drawing fewer frames still. */
+#if defined(__m68k__) && !defined(M68K_020)
+static int port_catchup = 1;
+#else
+static int port_catchup = 2;
+#endif
+
+static int32_t catchup_most(void)
+{
+    if (!sc_draws_views())
+        return 0;
+    return port_catchup > 0 ? port_catchup : TICRATE/TICSPERFRAME;
+}
+
+/* Before the logic, each tic the clock owes queued, up to the most a
+   frame; past that, the rest of the debt is dropped but a tic's, so the
+   frame shows that tic's state with no blending */
+static void catch_up(void)
+{
+    int32_t most = catchup_most();
+
+    if (most == 0 || ready2send == 0)
+        return;
+    sampletimer();
+    while (totalclock >= ototalclock+TICSPERFRAME &&
+           movefifoend[myconnectindex]-movefifoplc < most)
+        faketimerhandler();
+    if (totalclock >= ototalclock+TICSPERFRAME)
+        ototalclock = totalclock-TICSPERFRAME;
+}
+#endif
+
 /* +state=N: the state the timedemo's hash covers, after its tic N (as
    BENCHTIC.TXT numbers them), as text in STATE.TXT, to diff two builds'
    at the first tic where their hashes part */
@@ -8306,6 +8348,8 @@ static void port_options(int *argc, char **argv)
 			sc_chunky = 1;
 		else if (strncmp(a, "+scsmall=", 9) == 0)
 			sc_small = atoi(a + 9);
+		else if (strncmp(a, "+catchup=", 9) == 0)
+			port_catchup = atoi(a + 9);
 #endif
 	}
 	*argc = j;
@@ -8817,7 +8861,11 @@ int main(int argc,char  **argv)
                 // (" It's stuck here ")
 				//printf("ps[myconnectindex].gm&MODE_GAME\n");
 #ifdef PORT_STDL
-				uint32_t bt = stdl_bench_now();
+				uint32_t bt;
+#ifdef SIDECART
+				catch_up();
+#endif
+				bt = stdl_bench_now();
 				uint8_t ml = moveloop();
 				stdl_bench_acc[BENCH_LOGIC] += stdl_bench_now() - bt;
 				if (ml)
@@ -9355,27 +9403,49 @@ int32_t playback(void)
         }
         else
 #endif
-        if(foundemo) while ( totalclock >= (lockclock+TICSPERFRAME) )
+        if(foundemo)
         {
-            if ((i == 0) || (i >= RECSYNCBUFSIZ))
+#ifdef PORT_STDL
+            uint32_t bt = stdl_bench_now();
+#endif
+#ifdef SIDECART
+            /* with the accelerator, +catchup=N's most tics a frame, as in
+               play (catch_up) */
+            int32_t most = catchup_most(), ran = 0;
+#endif
+            while ( totalclock >= (lockclock+TICSPERFRAME)
+#ifdef SIDECART
+                    && (most == 0 || ran++ < most)
+#endif
+                  )
             {
-                i = 0;
-                l = min(ud.reccnt,RECSYNCBUFSIZ);
-                lzw_classic = demo_classic;
-                kdfread(recsync,sizeof(input)*ud.multimode,l/ud.multimode,recfilep);
-                lzw_classic = 0;
-                demo_swap_inputs(recsync, (l/ud.multimode)*ud.multimode);
-            }
+                if ((i == 0) || (i >= RECSYNCBUFSIZ))
+                {
+                    i = 0;
+                    l = min(ud.reccnt,RECSYNCBUFSIZ);
+                    lzw_classic = demo_classic;
+                    kdfread(recsync,sizeof(input)*ud.multimode,l/ud.multimode,recfilep);
+                    lzw_classic = 0;
+                    demo_swap_inputs(recsync, (l/ud.multimode)*ud.multimode);
+                }
 
-            for(j=connecthead;j>=0;j=connectpoint2[j])
-            {
-               copybufbyte(&recsync[i],&inputfifo[movefifoend[j]&(MOVEFIFOSIZ-1)][j],sizeof(input));
+                for(j=connecthead;j>=0;j=connectpoint2[j])
+                {
+                   copybufbyte(&recsync[i],&inputfifo[movefifoend[j]&(MOVEFIFOSIZ-1)][j],sizeof(input));
 
-			   movefifoend[j]++;
-               i++;
-               ud.reccnt--;
+                   movefifoend[j]++;
+                   i++;
+                   ud.reccnt--;
+                }
+                domovethings();
             }
-            domovethings();
+#ifdef SIDECART
+            if (most && totalclock >= lockclock+TICSPERFRAME)
+                lockclock = totalclock-TICSPERFRAME;
+#endif
+#ifdef PORT_STDL
+            stdl_bench_acc[BENCH_LOGIC] += stdl_bench_now() - bt;
+#endif
         }
 
         if(foundemo == 0)

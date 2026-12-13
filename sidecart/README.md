@@ -171,16 +171,20 @@ With its idle work skipped since, and the work around the view cut
 down, as planes the TT's 120 frames take 38.4 ms (38.1 with
 `DUKE3DP.TOS`, the build from gcc 13, LTO and PGO), the Falcon's 92.0,
 and the whole of `DEMO1.DMO` and `DEMO2.DMO` 39.5 and 42.3 (38.8 and
-40.8); the logic is 10.7 to 15.5 ms a tic in `DUKE3DP.TOS`. In play the game then runs one tic a frame, so where a
-frame takes longer than 1/30 s it slows down rather than dropping
-frames.
+40.8); the logic is 10.7 to 15.5 ms a tic in `DUKE3DP.TOS`. The
+Atari's engine then hardly calls `faketimerhandler`, which takes in the
+tics the game owes, so in play the game takes them in itself before the
+logic, up to two a frame (`+catchup=N`): it keeps time on Hatari's TT,
+and a real TT trades some frames for most of the speed
+([doc/ATARI.md](../doc/ATARI.md), "In play").
 
 As planes, an ST converts nothing of the view either: its frame is the
 copy of the planes (12.1 ms on a Mega STE, 17.0 on an STE), the game's
 logic (76.0 and 128.1 ms a tic), the frame's records and
-`animatesprites`, and the status bar. In play it too runs one tic a
-frame: standing in E1L1, an STE draws 5.7 frames a second and a Mega
-STE 9.2, the game at 19% and at 31% of its speed. With the accelerator
+`animatesprites`, and the status bar. In play it runs one tic a frame,
+its logic alone being longer than 1/30 s: standing in E1L1, an STE
+draws 5.7 frames a second and a Mega STE 9.2, the game at 19% and at
+31% of its speed. With the accelerator
 an ST reads few tiles of its own, and a 4 MB ST's art cache is 384 KB
 ([doc/ATARI.md](../doc/ATARI.md), "An ST's RAM"). Its logic is the
 limit. [doc/ATARI.md](../doc/ATARI.md) has the rest, and

@@ -27,6 +27,7 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 | --- | --- |
 | `+detail=0` | low detail: the view drawn half as wide and doubled across |
 | `+nosidecart`, `+scsync` | leave the Duke3D Accelerator alone; wait for each of its frames |
+| `+catchup=N` | with the accelerator, run up to N tics a frame to keep the game's time, the rest dropped (2 on a TT or a Falcon, 1 on an ST; 0 for no limit): "In play", below |
 | `+scchunky`, `+scsmall=N` | on a TT or a Falcon, send the accelerator's view as pixels, as on an ST; draw pictures of at most N pixels over its view on the Atari (2,400; 0 for none) |
 | `+bench=N`, `+frames=N`, `+check`, `+dump=N` | the timedemo: a demo (`/dDEMO3.DMO`) played N tics a frame, the times to `BENCH.LOG` |
 | `+nodraw`, `+state=N` | the timedemo draws nothing, for the logic's time alone; the state `+check` hashes, after tic N, as text in `STATE.TXT` |
@@ -36,9 +37,10 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 `tools/logic_bench.sh NAME base` times the game logic alone, all three
 demos with `+nodraw +check`, and says whether each played the same game
 as the run named `base`.
-In play, outside the timedemo, `BENCH.LOG` gets a line every 64 frames
-(or 10 s): the frame's time, its tics and their logic, so a real
-machine can be timed as it plays (`/v1 /l1` starts E1L1).
+In play, outside the timedemo, and in a demo played in real time,
+`BENCH.LOG` gets a line every 64 frames (or 10 s): the frame's time,
+its tics and their logic, so a real machine can be timed as it plays
+(`/v1 /l1` starts E1L1).
 
 ## How fast
 
@@ -181,22 +183,48 @@ draws:
   the game keeps time and drops frames, as long as a tic's logic fits in
   1/30 s.
 - **With the accelerator, as planes:** the Atari's engine draws almost
-  nothing, so it is called about once a frame and the game runs one tic
-  a frame. Where a frame takes longer than 1/30 s, the game slows down
-  rather than dropping frames, and plays as the timedemo does. In
-  Hatari, standing in E1L1: the TT draws 38.5 frames a second at the
-  game's full speed (42.1 with `DUKE3DP.TOS`); the Falcon 16.7, the
-  game at 56% of its speed (18.1, 60%).
+  nothing, so it is called about once a frame, and the game would run
+  one tic a frame, slowing down wherever a frame takes longer than
+  1/30 s. So before the logic the game takes in every tic it owes, up
+  to `+catchup=N` a frame, and past that drops the rest of what it owes
+  and slows down. N is 2 on a TT or a Falcon and 1 on an ST, where a
+  tic's logic alone takes longer than 1/30 s; 0 takes in as many as it
+  owes, up to a second's.
+
+A demo played in real time (`/dDEMO3.DMO` without `+bench`) takes the
+same N, and `BENCH.LOG` gets its lines as in play. In Hatari, with
+`DUKE3D.TOS` (`DUKE3DST.TOS` on the Mega STE), frames a second and the
+game's speed, standing in E1L1 for 20 minutes and over the demos:
+
+| | `+catchup=1` | `+catchup=2` | `+catchup=0` |
+| --- | --- | --- | --- |
+| TT, E1L1 | 46.1, 100% | 46.1, 100% | 46.1, 100% |
+| TT, DEMO3 | 31.4, 95% | 30.7, 100% | 30.7, 100% |
+| TT, DEMO2 | 22.5, 74% | 19.0, 98% | 18.7, 100% |
+| Falcon, E1L1 | 18.8, 63% | 13.0, 87% | 9.2, 100% |
+| Falcon, DEMO3 | 12.8, 43% | 8.9, 60% | 1.4, 94% |
+| Falcon, DEMO2 | 9.0, 30% | 6.3, 42% | 0.7, 67% |
+| Mega STE, E1L1 | 9.5, 32% | 6.2, 42% | |
+
+With no limit, where a tic's logic takes longer than 1/30 s (the
+Falcon's, 33 and 47 ms in DEMO3 and DEMO2), each frame owes more tics
+than the last, until it runs a second's and draws a frame about once a
+second. A limit of 2 keeps most of the frames and most of the speed.
 
 A real TT is slower than Hatari's. STDL's CPUCHK, from a real machine,
-says 2.27 times as long. The Quake Accelerator's TT port took about 1.45
-times as long on a real TT as in EmuMD. So with the accelerator a real
-TT would play at about 10 to 20 frames a second, as the demos run, with
-the game at a third to two thirds of its speed.
+says 2.27 times as long; the Quake Accelerator's TT port took about 1.45
+times as long on a real TT as in EmuMD; TTDOOM's compiled game logic,
+2.0 times. Taking a frame's time as its other work plus the logic of
+the tics it runs gives the Falcon's frames a second with N of 2 from
+those with N of 1, within 2% of what was measured. At 2.0 times
+Hatari's TT, a real TT would then play at about (frames a second, the
+game's speed):
 
-Keeping time instead would cost frames: the logic is 10.7 to 15.5 ms a
-tic in Hatari (`DUKE3DP.TOS`), 15 to 35 ms on a real TT, so a busy
-scene might not keep up with 30 tics a second at all.
+| | `+catchup=1` | `+catchup=2` | `+catchup=0` |
+| --- | --- | --- | --- |
+| E1L1, standing | 20, 68% | 15, 100% | 15, 100% |
+| DEMO3 | 15, 51% | 11, 76% | 7, 100% |
+| DEMO2 | 11, 37% | 8, 55% | about 1 |
 
 - **Standalone**, a real TT plays at 2 to 3 frames a second in low
   detail.
@@ -210,9 +238,10 @@ scene might not keep up with 30 tics a second at all.
   96 ms on an STE and 51 to 57 on a Mega STE, about 2.7 and 1.6 times
   the 1/30 s it has. Without the accelerator, an STE in low detail
   draws a picture every 11 to 20 s, about 86 tics apart, the game at a
-  quarter of its speed. With it, the game runs one tic a frame, as on a
-  TT: an STE draws 5.7 frames a second and a Mega STE 9.2, the game at
-  19% and at 31% of its speed. A plain 8 MHz ST runs it as an STE does. Its
+  quarter of its speed. With it, the game runs one tic a frame: an STE
+  draws 5.7 frames a second and a Mega STE 9.2, the game at 19% and at
+  31% of its speed (`+catchup=2`: a Mega STE 6.2, at 42%). A plain
+  8 MHz ST runs it as an STE does. Its
   screen has 16 colours ("Known limits").
 
 No real Falcon has been timed: Hatari's Falcon is its TT at half the
