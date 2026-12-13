@@ -13,8 +13,23 @@
 #include "engine.h"
 #include "draw.h"
 #include "filesystem.h"
+#if defined(PORT_STDL) && defined(__m68k__)
+#include <mint/osbind.h>
+#endif
 
 char  artfilename[20];
+
+#if defined(PORT_STDL) && defined(__m68k__)
+/* ST-RAM from GEMDOS itself, where STDL takes its screen pages: Mxalloc's
+   mode 0, or Malloc on a TOS before 1.04, which has no other RAM (as
+   STDL's stram.c) */
+static long st_ram_alloc(long bytes)
+{
+    long p = Sversion() >= 0x1900 ? Mxalloc(bytes, 0) : Malloc(bytes);
+
+    return p > 0 ? p : 0;
+}
+#endif
 
 tile_t tiles[MAXTILES];
 
@@ -277,14 +292,29 @@ int loadpics(char  *filename, char * gamedir)
 #ifdef PORT_STDL
     /* The display (STDL's screens, the game's surface) is made after
        this, from what the cache leaves: on a 4MB ST the cache would take
-       it all. */
+       it all. STDL's screen pages must be in ST-RAM (on a TT, two or
+       three of 154KB), so that is where the reserve is: a program loaded
+       into TT-RAM mallocs from TT-RAM first, and a TT with 4MB of it,
+       which the program nearly fills, gave the cache a 2MB ST-RAM's
+       last 1.8MB and had no screen. */
+#ifdef __m68k__
+    long reserve = st_ram_alloc(512L * 1024L);
+#else
     void *reserve = malloc(512L * 1024L);
+#endif
+    /* The game goes on from a -1 without a cache, to fail later at the
+       screen or the first tile: said and ended here instead */
+#define NO_CACHE() { Error(EXIT_FAILURE, "Not enough memory for the art " \
+                           "cache beside the program and its screen.\n"); \
+                     return(-1); }
+#else
+#define NO_CACHE() return(-1)
 #endif
     cachesize = max(artsize,1048576);
     while ((pic = (uint8_t  *)malloc(cachesize)) == NULL)
     {
         cachesize -= 65536L;
-        if (cachesize < 65536) return(-1);
+        if (cachesize < 65536) NO_CACHE();
     }
 #ifdef PORT_STDL
     /* and back up to within 4KB of what there is: a 4MB ST's cache is a
@@ -300,10 +330,15 @@ int loadpics(char  *filename, char * gamedir)
             if ((more = (uint8_t *)malloc(cachesize + step)) != NULL)
                 pic = more, cachesize += step;
             else if ((pic = (uint8_t *)malloc(cachesize)) == NULL)
-                return(-1);
+                NO_CACHE();
         }
     }
+#ifdef __m68k__
+    if (reserve)
+        Mfree(reserve);
+#else
     free(reserve);
+#endif
     printf("Art cache %ld bytes\n", (long)cachesize);
 #endif
     }

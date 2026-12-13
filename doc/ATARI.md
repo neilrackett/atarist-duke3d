@@ -456,6 +456,13 @@ each frame also waits for its tiles.
   - the RP2040's RAM holds 384 walls in view, where the demos want 81 at most, and 60 pictures over the view, where they want 40. A frame past that leaves walls or pictures out, and `BENCH.LOG`'s SidecarT line says it "ran out of" something;
   - the pack holds the tiles the level's sprites can show and those play spawns (`spawned[]` in `Game/src/sc_duke.c`), but a tile the game picks that neither has is drawn as nothing ("ran out of 0008"): two unnamed ones, 13 times in DEMO2.
 - **No sound or music:** they are stubbed out.
+- **Memory on a TT or a Falcon:** the program takes 2.9 MB (its code,
+  data and the game's arrays), and STDL's screen up to 0.5 MB of ST-RAM;
+  the rest is the art cache. A TT with 2 MB of ST-RAM and 4 MB of TT-RAM
+  has a 1.3 MB cache, in ST-RAM, as the program fills the TT-RAM; with
+  16 MB of TT-RAM, 6.8 MB. In Hatari, a Falcon with 4 MB has too little
+  left after EmuTOS and its desktop's screen, and the program says there
+  is not enough memory for the art cache; one with 14 MB has 6.8 MB.
 - **The ST build** shows the screen in 16 colours: with the accelerator,
   the Atari's choice; without it, the choice of STDL's experimental
   68000 add-on. Without the accelerator its chunky frames (`+dump`) show
