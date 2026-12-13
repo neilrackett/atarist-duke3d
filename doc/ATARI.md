@@ -11,7 +11,16 @@ Accelerator for a SidecarTridge Multi-device that draws the 3D view
 STCMD_NO_TTY=1 stcmd make -f Makefile.atari              # dist/DUKE3D.TOS, TT and Falcon (68030)
 STCMD_NO_TTY=1 stcmd make -f Makefile.atari MACHINE=st   # dist/DUKE3DST.TOS, any ST (68000)
 tools/pgo.sh                                             # dist/DUKE3DP.TOS, TT and Falcon, gcc 13 + LTO + PGO
+make -f Makefile.atari emu                               # on the host: built, and played in EmuMD on a TT
 ```
+
+`make -f Makefile.atari emu` builds the program in stcmd and the
+accelerator's firmware for EmuMD, and plays the game in EmuMD's Hatari,
+in a window, on a TT with the accelerator (`tools/emumd_run.sh`):
+`EMU_ARGS="/v1 /l1"` starts E1L1, `EMU_MACHINE=falcon` plays on a
+Falcon, `MACHINE=st EMU_MACHINE=megaste` the ST's program on a Mega STE,
+and `EMU_PROG=dist/DUKE3DP.TOS` the PGO build. Its drive C: and SD card
+are in `tmp/emu/play`, kept between runs.
 
 `DUKE3DP.TOS` is the faster program for a TT or a Falcon ("How fast"
 and "The game logic", below). `tools/pgo.sh` builds it with gcc 13 (the toolkit's

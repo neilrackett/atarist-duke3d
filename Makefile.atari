@@ -3,6 +3,8 @@
 #   STCMD_NO_TTY=1 stcmd make -f Makefile.atari              TT / Falcon
 #   STCMD_NO_TTY=1 stcmd make -f Makefile.atari MACHINE=st   any ST-family
 #   tools/pgo.sh       TT / Falcon with gcc 13, LTO and PGO: dist/DUKE3DP.TOS
+#   make -f Makefile.atari emu       on the host: built, and played in EmuMD
+#                                    on a TT with the Duke3D Accelerator
 #
 # The TT/Falcon build is compiled for the 68030, so the engine's 32x32->64
 # fixed-point multiplies and divides are a muls.l and a divs.l rather than
@@ -230,5 +232,24 @@ $(TARGET): $(OBJS) $(STDL_LIBS)
 clean:
 	rm -rf $(OBJDIR) $(TARGET)
 
+# emu: the program built (in stcmd) and played in EmuMD's Hatari, in a
+# window, on a TT with the Duke3D Accelerator on a SidecarT, whose
+# firmware is built for EmuMD too (tools/emumd_run.sh). On the host, not
+# in stcmd:
+#
+#   make -f Makefile.atari emu [EMU_ARGS="/v1 /l1"] [EMU_MACHINE=falcon]
+#
+# MACHINE=st plays DUKE3DST.TOS (EMU_MACHINE=megaste for a Mega STE);
+# EMU_PROG=dist/DUKE3DP.TOS plays the PGO build as tools/pgo.sh left it.
+EMU_MACHINE ?= tt
+EMU_PROG    ?= $(TARGET)
+emu:
+	@command -v stcmd >/dev/null || { echo "emu runs on the host, beside stcmd: make -f Makefile.atari emu" >&2; exit 1; }
+ifeq ($(EMU_PROG),$(TARGET))
+	STCMD_NO_TTY=1 stcmd make -f Makefile.atari -j8 $(if $(MACHINE),MACHINE=$(MACHINE))
+endif
+	$(MAKE) -C sidecart emu
+	MACHINE=$(EMU_MACHINE) PROG=$(EMU_PROG) tools/emumd_run.sh $(EMU_ARGS)
+
 -include $(OBJS:.o=.d)
-.PHONY: all clean
+.PHONY: all clean emu
