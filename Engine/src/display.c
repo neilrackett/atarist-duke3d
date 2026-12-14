@@ -44,9 +44,7 @@
    TT Low's eight planes. */
 #include <SDL2/SDL_stdl.h>
 #include "stdl_bench.h"
-#if defined(SIDECART) && !defined(M68K_020)
 #include "stdl/stdl_video.h"
-#endif
 #endif
 
 
@@ -203,6 +201,14 @@ static void go_to_new_vid_mode(int w, int h)
 
 	getvalidvesamodes();
 
+	/* What the game prints while its screen is up (a level's name, the
+	   cartridge's lines, a timedemo's end) TOS draws into a page of the
+	   screen, its first, where the add-on converts only what changes:
+	   on a TT it stayed in the band above the picture, and wherever the
+	   picture was still, shown one frame in three. STDL drops it until
+	   the screen goes, so an error printed after is on the desktop, and
+	   Hatari's console capture still has every line. */
+	STDL_UseConsole(0);
 	SDL_SetHint(STDL_SDL2_HINT_PAGES, "3");
 	/* +screencheck: STDL checks every flip against a model of the screen */
 	if (stdl_bench_screencheck)
