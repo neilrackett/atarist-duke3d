@@ -8237,6 +8237,24 @@ static int getclosestcol(int32_t r, int32_t g, int32_t b)
 }
 
 
+/* The palette tables, numpalookups<<8 bytes each (8K) and never freed.
+   Made one at a time, each was a malloc of its own; where mintlib takes
+   its blocks from TOS 32K at a time, as on a machine with only ST-RAM,
+   such a block holds three tables and 8K that no table fits, and the 25
+   that genspriteremaps makes took 288K where they fill 205K. A caller
+   that knows how many it will make asks for them first, in one block:
+   makepalookup takes from it until it is used up. */
+static uint8_t  *palookup_pool;
+static int32_t palookup_pooled;
+
+void reservepalookups(int32_t n)
+{
+    if (paletteloaded == 0 || n <= 0)
+        return;
+    palookup_pool = (uint8_t  *)malloc(n * (numpalookups<<8));
+    palookup_pooled = (palookup_pool != NULL) ? n : 0;
+}
+
 void makepalookup(int32_t palnum, uint8_t  *remapbuf, int8_t r,
                   int8_t g, int8_t b, uint8_t  dastat)
 {
@@ -8248,8 +8266,14 @@ void makepalookup(int32_t palnum, uint8_t  *remapbuf, int8_t r,
 
     if (palookup[palnum] == NULL)
     {
-        /* Allocate palookup buffer */
-        if ((palookup[palnum] = (uint8_t  *)malloc(numpalookups<<8)) == NULL)
+        /* Allocate palookup buffer: a reserved one, or its own */
+        if (palookup_pooled > 0)
+        {
+            palookup[palnum] = palookup_pool;
+            palookup_pool += numpalookups<<8;
+            palookup_pooled--;
+        }
+        else if ((palookup[palnum] = (uint8_t  *)malloc(numpalookups<<8)) == NULL)
             allocache(&palookup[palnum],numpalookups<<8,&permanentlock);
     }
 

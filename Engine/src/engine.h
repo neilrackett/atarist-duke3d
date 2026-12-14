@@ -118,6 +118,7 @@ void flushperms(void);
 void rotatesprite(int32_t sx, int32_t sy, int32_t z, int16_t a, int16_t picnum,
                   int8_t dashade, uint8_t  dapalnum, uint8_t  dastat,
                   int32_t cx1, int32_t cy1, int32_t cx2, int32_t cy2);
+void reservepalookups(int32_t n);
 void makepalookup(int32_t palnum, uint8_t  *remapbuf, int8_t r,
                   int8_t g, int8_t b, uint8_t  dastat);
 void drawmapview(int32_t dax, int32_t day, int32_t zoome, int16_t ang);

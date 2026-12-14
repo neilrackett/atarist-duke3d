@@ -1370,6 +1370,8 @@ void genspriteremaps(void)
 		return;
 	}
 
+    /* the tables in one block, not a malloc each (makepalookup) */
+    reservepalookups(numl);
     for(j=0;j < numl;j++)
     {
         kread(fp,(int8_t *)&look_pos,1);

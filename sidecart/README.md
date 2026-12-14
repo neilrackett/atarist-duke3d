@@ -185,7 +185,7 @@ logic (76.0 and 128.1 ms a tic), the frame's records and
 its logic alone being longer than 1/30 s: standing in E1L1, an STE
 draws 5.7 frames a second and a Mega STE 9.2, the game at 19% and at
 31% of its speed. With the accelerator
-an ST reads few tiles of its own, and a 4 MB ST's art cache is 384 KB
+an ST reads few tiles of its own, and a 4 MB ST's art cache is 448 KB
 ([doc/ATARI.md](../doc/ATARI.md), "An ST's RAM"). Its logic is the
 limit. [doc/ATARI.md](../doc/ATARI.md) has the rest, and
 what that means on a real TT.

@@ -241,7 +241,7 @@ game's speed):
   the logic is 40 to 70% less than it was, and the logic is now a
   quarter to a third of a frame.
 - **An ST plays the game with the accelerator, slowly.** It needs 4 MB:
-  with 2 MB TOS says there is not enough memory. With 4 MB, 384 KB is
+  with 2 MB TOS says there is not enough memory. With 4 MB, 448 KB is
   left for the art cache ("An ST's RAM"), so it loads tiles from the
   disk as it goes. In Hatari, standing in E1L1, a tic's logic is 84 to
   96 ms on an STE and 51 to 57 on a Mega STE, about 2.7 and 1.6 times
@@ -447,14 +447,15 @@ Hatari (EmuTOS 1.4) the 4 MB is:
   the map (walls 256 KB, sprites 176 KB) and the actors' state
   (`hittype`, 288 KB), sized to Duke's own limits so that any level
   loads;
-- the screens, the shade tables and the translucency table, about
-  350 KB;
-- the art cache, 384 KB (320 KB with `+check`);
-- TOS, the program's stack, and 68 KB left free for what the game asks
-  for as it runs.
+- the screens, about 285 KB, the translucency table, 64 KB, and the
+  shade tables, 208 KB, 200 of them the 25 that the sprites' palettes
+  use;
+- the art cache, 448 KB (320 KB with `+check`);
+- TOS, the program's stack, and what the game asks for as it runs: in
+  play the largest block left free is 32 KB.
 
 The cache was 192 KB, and the logic check (`+check`, whose tables take
-64 KB of it) stopped in DEMO1 and DEMO3: `kdfread`'s five LZW buffers,
+128 KB of it) stopped in DEMO1 and DEMO3: `kdfread`'s five LZW buffers,
 120 KB held while it reads the demo, found no room between the tiles.
 What doubled it:
 - the cache's table of objects has 2,048 entries on a 68000, not 9,216
@@ -467,6 +468,20 @@ What doubled it:
   64 KB steps could leave up to 60 KB out;
 - the menus, the configuration and a level's loading, which a frame of
   play never runs, are compiled for size on an ST: 23 KB less code.
+
+And 64 KB more since, 448 KB in all:
+- the sprites' 25 shade tables, 8 KB each, were a `malloc` each, and
+  mintlib's `malloc` takes 32 KB at a time from TOS and fits three of
+  them, with their headers, in each: 288 KB for 200. They are one
+  block now (`reservepalookups`, `Engine/src/engine.c`);
+- `loadpics` holds back 344 KB, not 416, for the rest of the start-up
+  where there is no TT-RAM, as that block and the screen's 32 KB to
+  spare are then the same RAM. In play the largest block left is
+  32 KB, where it was 24 KB.
+
+The frames are as before: DEMO3's first 60 took 281.9 ms each on an
+STE with the accelerator, against 281.7, as with it an ST reads few
+tiles of its own.
 
 And two things no longer stop the game on a 4 MB ST: the tilted view's
 tile is the size the tilt draws (25 KB at half size, the accelerator's,
@@ -501,7 +516,7 @@ each frame also waits for its tiles.
   the rest is the art cache. A TT with 2 MB of ST-RAM and 4 MB of TT-RAM
   has a 1.3 MB cache, in ST-RAM, as the program fills the TT-RAM; with
   16 MB of TT-RAM, 6.8 MB. A TT with no TT-RAM needs more than 4 MB of
-  ST-RAM: with 8 MB its cache is 4.0 MB. In Hatari, a Falcon with 4 MB
+  ST-RAM: with 8 MB its cache is 4.1 MB. In Hatari, a Falcon with 4 MB
   has too little left after EmuTOS and its desktop's screen, and the
   program says there is not enough memory for the art cache, as it does
   on a TT with 4 MB and no TT-RAM; one with 14 MB has 6.8 MB.

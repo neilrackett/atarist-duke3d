@@ -304,23 +304,31 @@ int loadpics(char  *filename, char * gamedir)
          spare;
        - the rest, from any RAM, TT-RAM where there is room: the game's
          surface, the renderer's copies of the screen and the palette
-         tables genspriteremaps makes, 410K on a TT.
-       The largest block left in play is then 24K on a 4MB ST and 62K on
-       a TT with 8MB of ST-RAM and no TT-RAM. One reserve of 512K of
-       ST-RAM for both left that TT no memory for its surface; and before
-       that, one malloc gave a TT with 2MB of ST-RAM and 4MB of TT-RAM,
-       which the program nearly fills, a cache of its last 1.8MB of
-       ST-RAM and no screen. */
+         tables genspriteremaps makes, 354K on a TT and 359K on an STE.
+         Kept in TT-RAM, it has 62K to spare of its own; in ST-RAM, beside
+         the pages, it shares their 32K, and is 72K smaller.
+       The largest block left in play is then 32K on a 4MB ST and on a TT
+       with 8MB of ST-RAM and no TT-RAM. One reserve of 512K of ST-RAM
+       for both left that TT no memory for its surface; and before that,
+       one malloc gave a TT with 2MB of ST-RAM and 4MB of TT-RAM, which
+       the program nearly fills, a cache of its last 1.8MB of ST-RAM and
+       no screen. The tables took 288K until they came in one block
+       (reservepalookups), and the rest in ST-RAM 72K more. */
 #define REST_RESERVE (416L * 1024L)
+#define REST_SHARED  (344L * 1024L)
 #ifdef __m68k__
     const STDL_MachineInfo *mach = STDL_GetMachineInfo();
     long pages = mach->is_tt ? 3 * (153600L + 256) :
                  mach->is_falcon ? 3 * (76800L + 256) : 2 * (32000L + 256);
     long reserve = st_ram_alloc(pages + 32768L);
+    /* TT-RAM's largest block, where a TOS has any (mintlib's malloc
+       takes it first) */
+    const long alt = Sversion() >= 0x1900 ? Mxalloc(-1L, 1) : 0;
+    void *rest = malloc(alt >= REST_RESERVE ? REST_RESERVE : REST_SHARED);
 #else
     void *reserve = malloc(512L * 1024L);
-#endif
     void *rest = malloc(REST_RESERVE);
+#endif
 
     if (!reserve || !rest)
         NO_CACHE();
