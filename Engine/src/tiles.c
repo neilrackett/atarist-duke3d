@@ -15,6 +15,7 @@
 #include "filesystem.h"
 #if defined(PORT_STDL) && defined(__m68k__)
 #include <mint/osbind.h>
+#include "stdl/stdl_video.h"
 #endif
 
 char  artfilename[20];
@@ -290,23 +291,39 @@ int loadpics(char  *filename, char * gamedir)
     
     {
 #ifdef PORT_STDL
-    /* The display (STDL's screens, the game's surface) is made after
-       this, from what the cache leaves: on a 4MB ST the cache would take
-       it all. STDL's screen pages must be in ST-RAM (on a TT, two or
-       three of 154KB), so that is where the reserve is: a program loaded
-       into TT-RAM mallocs from TT-RAM first, and a TT with 4MB of it,
-       which the program nearly fills, gave the cache a 2MB ST-RAM's
-       last 1.8MB and had no screen. */
-#ifdef __m68k__
-    long reserve = st_ram_alloc(512L * 1024L);
-#else
-    void *reserve = malloc(512L * 1024L);
-#endif
     /* The game goes on from a -1 without a cache, to fail later at the
        screen or the first tile: said and ended here instead */
 #define NO_CACHE() { Error(EXIT_FAILURE, "Not enough memory for the art " \
                            "cache beside the program and its screen.\n"); \
                      return(-1); }
+    /* What is made after this is kept from the cache until the cache is
+       made, in the RAM it will come from (Hatari, December 2026):
+       - the screen's pages, which STDL takes from ST-RAM: three of TT
+         Low's 153,600 bytes on a TT, three of 76,800 on a Falcon, two of
+         32,000 on an ST, 256 more each for their alignment, and 32K to
+         spare;
+       - the rest, from any RAM, TT-RAM where there is room: the game's
+         surface, the renderer's copies of the screen and the palette
+         tables genspriteremaps makes, 410K on a TT.
+       The largest block left in play is then 24K on a 4MB ST and 62K on
+       a TT with 8MB of ST-RAM and no TT-RAM. One reserve of 512K of
+       ST-RAM for both left that TT no memory for its surface; and before
+       that, one malloc gave a TT with 2MB of ST-RAM and 4MB of TT-RAM,
+       which the program nearly fills, a cache of its last 1.8MB of
+       ST-RAM and no screen. */
+#define REST_RESERVE (416L * 1024L)
+#ifdef __m68k__
+    const STDL_MachineInfo *mach = STDL_GetMachineInfo();
+    long pages = mach->is_tt ? 3 * (153600L + 256) :
+                 mach->is_falcon ? 3 * (76800L + 256) : 2 * (32000L + 256);
+    long reserve = st_ram_alloc(pages + 32768L);
+#else
+    void *reserve = malloc(512L * 1024L);
+#endif
+    void *rest = malloc(REST_RESERVE);
+
+    if (!reserve || !rest)
+        NO_CACHE();
 #else
 #define NO_CACHE() return(-1)
 #endif
@@ -333,9 +350,9 @@ int loadpics(char  *filename, char * gamedir)
                 NO_CACHE();
         }
     }
+    free(rest);
 #ifdef __m68k__
-    if (reserve)
-        Mfree(reserve);
+    Mfree(reserve);
 #else
     free(reserve);
 #endif

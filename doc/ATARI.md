@@ -500,9 +500,11 @@ each frame also waits for its tiles.
   data and the game's arrays), and STDL's screen up to 0.5 MB of ST-RAM;
   the rest is the art cache. A TT with 2 MB of ST-RAM and 4 MB of TT-RAM
   has a 1.3 MB cache, in ST-RAM, as the program fills the TT-RAM; with
-  16 MB of TT-RAM, 6.8 MB. In Hatari, a Falcon with 4 MB has too little
-  left after EmuTOS and its desktop's screen, and the program says there
-  is not enough memory for the art cache; one with 14 MB has 6.8 MB.
+  16 MB of TT-RAM, 6.8 MB. A TT with no TT-RAM needs more than 4 MB of
+  ST-RAM: with 8 MB its cache is 4.0 MB. In Hatari, a Falcon with 4 MB
+  has too little left after EmuTOS and its desktop's screen, and the
+  program says there is not enough memory for the art cache, as it does
+  on a TT with 4 MB and no TT-RAM; one with 14 MB has 6.8 MB.
 - **The ST build** shows the screen in 16 colours: with the accelerator,
   the Atari's choice; without it, the choice of STDL's experimental
   68000 add-on. Without the accelerator its chunky frames (`+dump`) show
