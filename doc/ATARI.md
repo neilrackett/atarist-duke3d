@@ -265,7 +265,7 @@ card already:
 | | to the logos | E1L1's load |
 | --- | --- | --- |
 | TT, before | 30.2 s | 8.2 s |
-| TT, now | 3.1 s | 1.9 s |
+| TT, now | 2.3 s | 1.9 s |
 | Mega STE, before | 197 s | 44.1 s |
 | Mega STE, now | 12.4 s | 12.0 s |
 
@@ -290,9 +290,11 @@ card already:
   three quarters of a second the original waits after printing the
   setup file's name is gone.
 
-What is left on the TT is spread thin. The largest piece is STDL
-measuring the display's rate as it starts and as it sets the mode, a
-third of a second each time, up to a second in all.
+- **STDL measured the display's rate** three times, a third of a second
+  each: as it started, as `STDL_SetVideoMode` began (still on the
+  desktop) and once the TT's mode was set. Now twice, six frames against
+  its 38,400 Hz clock where it was twenty against the 200 Hz one, a
+  tenth of a second each and finer (extern/stdl 679aa0f): 0.8 s.
 
 ## The game logic
 
