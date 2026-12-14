@@ -294,7 +294,7 @@ card already:
   each: as it started, as `STDL_SetVideoMode` began (still on the
   desktop) and once the TT's mode was set. Now twice, six frames against
   its 38,400 Hz clock where it was twenty against the 200 Hz one, a
-  tenth of a second each and finer (extern/stdl 679aa0f): 0.8 s.
+  tenth of a second each and finer (STDL v1.40.1): 0.8 s.
 
 ## The game logic
 
