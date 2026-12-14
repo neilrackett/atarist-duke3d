@@ -128,10 +128,12 @@ void CONFIG_GetSetupFilename( void )
    }
 
    printf("Using Setup file: '%s'\n",setupfilename);
+#ifndef PORT_STDL	/* three quarters of a second to read that by */
    i=clock()+(3*CLOCKS_PER_SEC/4);
    while (clock()<i){
       ;
    }
+#endif
 }
 
 /*

@@ -176,6 +176,93 @@ char  *keyw[NUMKEYWORDS] =
     "ifangdiffl"        // 111
 };
 
+/*
+ * The compiler's key words and labels, found through a hash. Each name or
+ * number was compared with all 112 key words and then with every label
+ * defined so far (1,794 in the 1.3D CONs): 25 of the 30 s a TT in Hatari
+ * took between the program's start and the logos. A name's first label is
+ * the one found, as by the search from the first. The tables are in the
+ * walls, unused until a map loads, as the labels are in the sprites.
+ */
+#define KW_HASH         256
+#define LABEL_HASH      2048
+#define MAXCONLABELS    ((int32_t)(sizeof(sprite) / 64))
+
+struct con_names
+{
+    int16_t kw_head[KW_HASH], kw_next[NUMKEYWORDS];
+    int16_t lb_head[LABEL_HASH], lb_next[MAXCONLABELS];
+    uint8_t altok[256];		/* isaltok's answers */
+};
+typedef char con_names_fit_in_walls[sizeof(struct con_names) <= sizeof(wall) ? 1 : -1];
+#define con_names ((struct con_names *)wall)
+
+static uint32_t name_hash(const char *s)
+{
+    uint32_t h = 0;
+
+    while (*s)
+        h = (h << 5) + h + (uint8_t)*s++;
+    return h;
+}
+
+/* the key word's number, or -1 */
+static int32_t find_keyword(const char *s)
+{
+    int32_t i;
+
+    for (i = con_names->kw_head[name_hash(s) & (KW_HASH-1)]; i >= 0;
+         i = con_names->kw_next[i])
+        if (strcmp(s, keyw[i]) == 0)
+            return i;
+    return -1;
+}
+
+/* the first label of that name, or labelcnt */
+static int32_t find_label(const char *s)
+{
+    int32_t i;
+
+    for (i = con_names->lb_head[name_hash(s) & (LABEL_HASH-1)]; i >= 0;
+         i = con_names->lb_next[i])
+        if (strcmp(s, label+(i<<6)) == 0)
+            return i;
+    return labelcnt;
+}
+
+/* label labelcnt (from getlabel) defined, as CODE */
+static void new_label(int32_t code)
+{
+    int16_t *head = &con_names->lb_head[name_hash(label+(labelcnt<<6)) & (LABEL_HASH-1)];
+
+    assert(labelcnt < MAXCONLABELS);
+    labelcode[labelcnt] = code;
+    if (find_label(label+(labelcnt<<6)) == labelcnt)
+    {
+        con_names->lb_next[labelcnt] = *head;
+        *head = (int16_t)labelcnt;
+    }
+    labelcnt++;
+}
+
+static void reset_names(void)
+{
+    int32_t i;
+    int16_t *head;
+
+    for (i = 0; i < 256; i++)
+        con_names->altok[i] = isaltok((uint8_t)i) != 0;
+
+    memset(con_names->kw_head, -1, sizeof(con_names->kw_head));
+    memset(con_names->lb_head, -1, sizeof(con_names->lb_head));
+    for (i = NUMKEYWORDS-1; i >= 0; i--)
+    {
+        head = &con_names->kw_head[name_hash(keyw[i]) & (KW_HASH-1)];
+        con_names->kw_next[i] = *head;
+        *head = (int16_t)i;
+    }
+}
+
 
 short getincangle(short a,short na)
 {
@@ -212,6 +299,34 @@ uint8_t  ispecial(uint8_t  c)
 uint8_t  isaltok(uint8_t  c)
 {
     return ( isalnum(c) || c == '{' || c == '}' || c == '/' || c == '*' || c == '-' || c == '_' || c == '.');
+}
+
+/* the compiler's isaltok, from a table (reset_names): a call for each of
+   the CONs' 170,000 characters was a tenth of the compile */
+#define isaltok(c) (con_names->altok[(uint8_t)(c)])
+
+/* atol, for a number in the CONs (a digit or a '-' first): mintlib's
+   strtol was another tenth. Out of range, as strtol: the nearest */
+static int32_t con_atol(const char *s)
+{
+    uint32_t v = 0;
+    int neg = *s == '-', over = 0;
+    uint8_t most = neg ? 8 : 7;
+
+    if (neg)
+        s++;
+    for (; *s >= '0' && *s <= '9'; s++)
+    {
+        uint8_t d = (uint8_t)(*s - '0');
+
+        if (v > 214748364UL || (v == 214748364UL && d > most))
+            over = 1;
+        else
+            v = v * 10 + d;
+    }
+    if (over)
+        return neg ? (int32_t)0x80000000UL : 0x7FFFFFFF;
+    return neg ? (int32_t)(0UL - v) : (int32_t)v;
 }
 
 void getglobalz(short i)
@@ -342,11 +457,7 @@ int32_t keyword(void)
     }
     tempbuf[i] = 0;
 
-    for(i=0;i<NUMKEYWORDS;i++)
-        if( strcmp( (const char *)tempbuf,keyw[i]) == 0 )
-            return i;
-
-    return -1;
+    return find_keyword((const char *)tempbuf);
 }
 
 int32_t transword(void) //Returns its code #
@@ -369,15 +480,13 @@ int32_t transword(void) //Returns its code #
     }
     tempbuf[l] = 0;
 
-    for(i=0;i<NUMKEYWORDS;i++)
+    i = find_keyword((const char *)tempbuf);
+    if( i >= 0 )
     {
-        if( strcmp( (const char *)tempbuf,keyw[i]) == 0 )
-        {
-            *scriptptr = i;
-            textptr += l;
-            scriptptr++;
-            return i;
-        }
+        *scriptptr = i;
+        textptr += l;
+        scriptptr++;
+        return i;
     }
 
     textptr += l;
@@ -419,8 +528,7 @@ void transnum(void)
     }
     tempbuf[l] = 0;
 
-    for(i=0;i<NUMKEYWORDS;i++)
-        if( strcmp( label+(labelcnt<<6),keyw[i]) == 0 )
+    if( find_keyword(label+(labelcnt<<6)) >= 0 )
     {
         error++;
         printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
@@ -428,15 +536,13 @@ void transnum(void)
     }
 
 
-    for(i=0;i<labelcnt;i++)
+    i = find_label((const char *)tempbuf);
+    if( i < labelcnt )
     {
-        if( strcmp((const char *)tempbuf,label+(i<<6)) == 0 )
-        {
-            *scriptptr = labelcode[i];
-            scriptptr++;
-            textptr += l;
-            return;
-        }
+        *scriptptr = labelcode[i];
+        scriptptr++;
+        textptr += l;
+        return;
     }
 
     if( isdigit(*textptr) == 0 && *textptr != '-')
@@ -447,7 +553,7 @@ void transnum(void)
         return;
     }
 
-    *scriptptr = atol(textptr);
+    *scriptptr = con_atol(textptr);
     scriptptr++;
 
     textptr += l;
@@ -530,8 +636,7 @@ uint8_t parsecommand(int readfromGRP)
             {
                 getlabel();
                 scriptptr--;
-                labelcode[labelcnt] = encodescriptptr(scriptptr);
-                labelcnt++;
+                new_label(encodescriptptr(scriptptr));
 
                 parsing_state = 1;
 
@@ -540,22 +645,16 @@ uint8_t parsecommand(int readfromGRP)
 
             getlabel();
 
-            for(i=0;i<NUMKEYWORDS;i++)
-                if( strcmp( label+(labelcnt<<6),keyw[i]) == 0 )
-                {
-                    error++;
-                    printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
-                    return 0;
-                }
-
-            for(j=0;j<labelcnt;j++)
+            if( find_keyword(label+(labelcnt<<6)) >= 0 )
             {
-                if( strcmp(label+(j<<6),label+(labelcnt<<6)) == 0 )
-                {
-                    *scriptptr = labelcode[j];
-                    break;
-                }
+                error++;
+                printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
+                return 0;
             }
+
+            j = find_label(label+(labelcnt<<6));
+            if( j < labelcnt )
+                *scriptptr = labelcode[j];
 
             if(j==labelcnt)
             {
@@ -598,27 +697,23 @@ uint8_t parsecommand(int readfromGRP)
             getlabel();
             // Check to see it's already defined
 
-            for(i=0;i<NUMKEYWORDS;i++)
-                if( strcmp( label+(labelcnt<<6),keyw[i]) == 0 )
-                {
-                    error++;
-                    printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
-                    return 0;
-                }
-
-            for(i=0;i<labelcnt;i++)
+            if( find_keyword(label+(labelcnt<<6)) >= 0 )
             {
-                if( strcmp(label+(labelcnt<<6),label+(i<<6)) == 0 )
-                {
-                    warning++;
-                    printf("  * WARNING.(L%hd) Duplicate definition '%s' ignored.\n",line_number,label+(labelcnt<<6));
-                    break;
-                }
+                error++;
+                printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
+                return 0;
+            }
+
+            i = find_label(label+(labelcnt<<6));
+            if( i < labelcnt )
+            {
+                warning++;
+                printf("  * WARNING.(L%hd) Duplicate definition '%s' ignored.\n",line_number,label+(labelcnt<<6));
             }
 
             transnum();
             if(i == labelcnt)
-                labelcode[labelcnt++] = *(scriptptr-1);
+                new_label(*(scriptptr-1));
             scriptptr -= 2;
             return 0;
         case 14:
@@ -659,23 +754,21 @@ uint8_t parsecommand(int readfromGRP)
                 getlabel();
                 // Check to see it's already defined
 
-                for(i=0;i<NUMKEYWORDS;i++)
-                    if( strcmp( label+(labelcnt<<6),keyw[i]) == 0 )
+                if( find_keyword(label+(labelcnt<<6)) >= 0 )
                 {
                     error++;
                     printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
                     return 0;
                 }
 
-                for(i=0;i<labelcnt;i++)
-                    if( strcmp(label+(labelcnt<<6),label+(i<<6)) == 0 )
-                    {
-                        warning++;
-                        printf("  * WARNING.(L%hd) Duplicate move '%s' ignored.\n",line_number,label+(labelcnt<<6));
-                        break;
-                    }
+                i = find_label(label+(labelcnt<<6));
+                if( i < labelcnt )
+                {
+                    warning++;
+                    printf("  * WARNING.(L%hd) Duplicate move '%s' ignored.\n",line_number,label+(labelcnt<<6));
+                }
                 if(i == labelcnt)
-                    labelcode[labelcnt++] = encodescriptptr(scriptptr);
+                    new_label(encodescriptptr(scriptptr));
                 for(j=0;j<2;j++)
                 {
                     if(keyword() >= 0) break;
@@ -816,24 +909,22 @@ uint8_t parsecommand(int readfromGRP)
                 scriptptr--;
                 getlabel();
 
-                for(i=0;i<NUMKEYWORDS;i++)
-                    if( strcmp( label+(labelcnt<<6),keyw[i]) == 0 )
-                    {
-                        error++;
-                        printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
-                        return 0;
-                    }
+                if( find_keyword(label+(labelcnt<<6)) >= 0 )
+                {
+                    error++;
+                    printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
+                    return 0;
+                }
 
-                for(i=0;i<labelcnt;i++)
-                    if( strcmp(label+(labelcnt<<6),label+(i<<6)) == 0 )
-                    {
-                        warning++;
-                        printf("  * WARNING.(L%hd) Duplicate ai '%s' ignored.\n",line_number,label+(labelcnt<<6));
-                        break;
-                    }
+                i = find_label(label+(labelcnt<<6));
+                if( i < labelcnt )
+                {
+                    warning++;
+                    printf("  * WARNING.(L%hd) Duplicate ai '%s' ignored.\n",line_number,label+(labelcnt<<6));
+                }
 
                 if(i == labelcnt)
-                    labelcode[labelcnt++] = encodescriptptr(scriptptr);
+                    new_label(encodescriptptr(scriptptr));
 
                 for(j=0;j<3;j++)
                 {
@@ -870,24 +961,22 @@ uint8_t parsecommand(int readfromGRP)
                 getlabel();
                 // Check to see it's already defined
 
-                for(i=0;i<NUMKEYWORDS;i++)
-                    if( strcmp( label+(labelcnt<<6),keyw[i]) == 0 )
-                    {
-                        error++;
-                        printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
-                        return 0;
-                    }
+                if( find_keyword(label+(labelcnt<<6)) >= 0 )
+                {
+                    error++;
+                    printf("  * ERROR!(L%hd) Symbol '%s' is a key word.\n",line_number,label+(labelcnt<<6));
+                    return 0;
+                }
 
-                for(i=0;i<labelcnt;i++)
-                    if( strcmp(label+(labelcnt<<6),label+(i<<6)) == 0 )
-                    {
-                        warning++;
-                        printf("  * WARNING.(L%hd) Duplicate action '%s' ignored.\n",line_number,label+(labelcnt<<6));
-                        break;
-                    }
+                i = find_label(label+(labelcnt<<6));
+                if( i < labelcnt )
+                {
+                    warning++;
+                    printf("  * WARNING.(L%hd) Duplicate action '%s' ignored.\n",line_number,label+(labelcnt<<6));
+                }
 
                 if(i == labelcnt)
-                    labelcode[labelcnt++] = encodescriptptr(scriptptr);
+                    new_label(encodescriptptr(scriptptr));
 
                 for(j=0;j<5;j++)
                 {
@@ -1625,6 +1714,7 @@ void loadefs(char  *filenam, char  *mptr, int readfromGRP)
     clearbufbyte(actortype,MAXSPRITES,0L);
 
     labelcnt = 0;
+    reset_names();
     scriptptr = script+1;
     warning = 0;
     error = 0;

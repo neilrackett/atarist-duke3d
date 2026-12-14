@@ -59,6 +59,35 @@ typedef struct grpSet_s{
 static grpSet_t grpSet;
 
 
+#ifdef PORT_STDL
+/*
+ * The GRP's small reads through a buffer. The art's headers, the tables
+ * and the maps are read a field at a time: 12,800 reads before the logos
+ * and 55,000 more for E1L1. Each was a seek and a read, and mintlib's read
+ * asks isatty twice (an Fcntl and three Fseeks each): ten GEMDOS calls a
+ * field, 0.1 ms in Hatari's TT, where a disk costs nothing. A read that
+ * misses fills the buffer from the sector the read starts in.
+ */
+#define GRPBUF_BYTES 4096
+#define GRPBUF_SMALL 512	/* a read this long or longer goes straight */
+static uint8_t grpbuf[GRPBUF_BYTES];
+static int32_t grpbuf_id = -1, grpbuf_at, grpbuf_len;
+
+/* the buffer filled from GRP ID's sector holding AT: 0 if it can't be */
+static int __attribute__((noinline)) grpbuf_fill(int32_t id, int32_t at)
+{
+    grpbuf_id = -1;
+    grpbuf_at = at & ~511;
+    if (lseek(grpSet.archives[id].fileDescriptor, grpbuf_at, SEEK_SET) != grpbuf_at)
+        return 0;
+    grpbuf_len = read(grpSet.archives[id].fileDescriptor, grpbuf, GRPBUF_BYTES);
+    if (grpbuf_len < 0)
+        return 0;
+    grpbuf_id = id;
+    return 1;
+}
+#endif
+
 #ifndef PORT_STDL
 uint8_t         crcBuffer[ 1 << 20]     ;
 #endif
@@ -201,6 +230,9 @@ void uninitgroupfile(void)
 {
 	int i;
     
+#ifdef PORT_STDL
+    grpbuf_id = -1;
+#endif
 	for( i=0 ; i < grpSet.num ;i++){
         free(grpSet.archives[i].gfilelist);
         free(grpSet.archives[i].fileOffsets);
@@ -269,11 +301,29 @@ uint16_t crc16(uint8_t  *data_p, uint16_t length)
     uint8_t  i;
     unsigned int data;
     unsigned int crc = 0xffff;
+#ifdef PORT_STDL
+    /* a byte at a time from a table, not a bit: the map's three took 0.6 s
+       of a level's start on a TT in Hatari */
+    static uint16_t table[256];
+
+    if (table[1] == 0)
+        for (data = 0; data < 256; data++)
+        {
+            unsigned int c = data;
+
+            for (i = 0; i < 8; i++)
+                c = (c & 1) ? (c >> 1) ^ POLY : c >> 1;
+            table[data] = (uint16_t)c;
+        }
+#endif
     
     if (length == 0)
         return (~crc);
     do
     {
+#ifdef PORT_STDL
+        crc = (crc >> 8) ^ table[(crc ^ *data_p++) & 0xff];
+#else
         for (i=0, data=(unsigned int)0xff & *data_p++;
              i < 8;
              i++, data >>= 1)
@@ -282,6 +332,7 @@ uint16_t crc16(uint8_t  *data_p, uint16_t length)
                 crc = (crc >> 1) ^ POLY;
             else  crc >>= 1;
         }
+#endif
     } while (--length);
     
     crc = ~crc;
@@ -301,6 +352,9 @@ typedef struct openFile_s{
     int cursor    ;  //lseek cursor
     int grpID     ;  //GRP id
     int used      ;  //Marker 1=used
+#ifdef PORT_STDL
+    int32_t at, size;  //A GRP file's offset in the GRP, and its length
+#endif
 } openFile_t;
 
 
@@ -351,6 +405,10 @@ int32_t kopen4load(const char  *filename, int openOnlyFromGRP){
                 openFiles[newhandle].cursor = 0;
                 openFiles[newhandle].fd = i;
                 openFiles[newhandle].grpID = k;                
+#ifdef PORT_STDL
+                openFiles[newhandle].at = archive->fileOffsets[i];
+                openFiles[newhandle].size = archive->filesizes[i];
+#endif
                 return(newhandle);
             }
         }
@@ -378,6 +436,34 @@ int32_t kread(int32_t handle, void *buffer, int32_t leng){
         return(read(openFile->fd,buffer,leng));
     }
     
+#ifdef PORT_STDL
+    //A small read from the buffer
+    leng = min(leng,openFile->size-openFile->cursor);
+    if (leng > 0 && leng < GRPBUF_SMALL)
+    {
+        int32_t at = openFile->at + openFile->cursor, n;
+        const uint8_t *from;
+        uint8_t *to = buffer;
+
+        if (openFile->grpID != grpbuf_id || at < grpbuf_at ||
+            at + leng > grpbuf_at + grpbuf_len)
+        {
+            if (!grpbuf_fill(openFile->grpID, at))
+                return -1;
+            if (at + leng > grpbuf_at + grpbuf_len)
+                leng = max(grpbuf_at + grpbuf_len - at, 0);
+        }
+        from = grpbuf + (at - grpbuf_at);
+        if (leng > 16)
+            memcpy(to, from, leng);
+        else
+            for (n = leng; n > 0; n--)
+                *to++ = *from++;
+        openFile->cursor += leng;
+        return leng;
+    }
+#endif
+
     //File is actually in the GRP
     archive = & grpSet.archives[openFile->grpID];
         
@@ -447,6 +533,38 @@ int32_t klseek(int32_t handle, int32_t offset, int whence){
 	
 	
 }
+
+#if defined(PORT_STDL) && defined(__MINT__)
+#include <mint/osbind.h>
+#include <time.h>
+/*
+ * The time from TOS's clock, as seconds from 1970. mintlib's time() takes
+ * 11 ms in Hatari's TT, mktime searching for the time in 64-bit sums, and
+ * its stdio asks for it (fstat on the console) at every line printed: half
+ * a second of the start. TOS keeps the local time, read here as UTC, as
+ * mintlib reads it when TZ is not set. __time too, the name mintlib calls.
+ */
+time_t __time(time_t *t)
+{
+    static const short before[12] =
+        {0, 31, 59, 90, 120, 151, 181, 212, 243, 273, 304, 334};
+    uint16_t date = (uint16_t)Tgetdate(), hms = (uint16_t)Tgettime();
+    int32_t year = 1980 + (date >> 9), month = (date >> 5) & 15, days;
+    time_t now;
+
+    if (month < 1 || month > 12)
+        month = 1;
+    days = (year - 1970) * 365 + (year - 1969) / 4 - (year > 2100)
+         + before[month - 1] + (date & 31) - 1
+         + (month > 2 && (year & 3) == 0 && year != 2100);
+    now = (time_t)days * 86400 + (hms >> 11) * 3600L
+        + ((hms >> 5) & 63) * 60 + (hms & 31) * 2;
+    if (t)
+        *t = now;
+    return now;
+}
+time_t time(time_t *t) __attribute__((alias("__time")));
+#endif
 
 #if defined(__APPLE__) || defined(__linux__) || defined(__MINT__)
 int32_t filelength(int32_t fd){

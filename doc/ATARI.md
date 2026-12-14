@@ -256,6 +256,44 @@ game's speed):
 No real Falcon has been timed: Hatari's Falcon is its TT at half the
 clock.
 
+### Loading
+
+From `main()` to the logos, and E1L1's load (`/v1 /l1`, from `newgame`
+to its first frame), in Hatari with the accelerator and the GRP on its
+card already:
+
+| | to the logos | E1L1's load |
+| --- | --- | --- |
+| TT, before | 30.2 s | 8.2 s |
+| TT, now | 3.1 s | 1.9 s |
+| Mega STE, before | 197 s | 44.1 s |
+| Mega STE, now | 12.4 s | 12.0 s |
+
+- **The CONs' compile** (`Game/src/gamedef.c`) looked each name and
+  number up by comparing it with all 112 key words and then every label
+  so far, 1,794 of them in the end: 25 s of the TT's 30 and 181 s of the
+  Mega STE's. Hashes find them now, and a table answers `isaltok` and a
+  short parse replaces `atol`: 1.0 s and 6.4 s. The compiled script, the
+  labels and everything else the compile sets are byte for byte as
+  before, and the demos' tics and frames hash the same.
+- **The GRP's small reads** go through a 4 KB buffer (`kread`). The
+  art's headers, the tables and the maps are read a field at a time,
+  12,800 reads before the logos and 55,000 more for E1L1, and each was
+  about ten GEMDOS calls: a seek, the read, and mintlib's `isatty` twice.
+  Hatari's hard disk costs nothing, so a real disk gains more than these
+  times show.
+- **The map's CRC** (`crc16`, for multiplayer) is from a table, not a
+  bit at a time: 0.6 s of the TT's level load.
+- **mintlib's `time()`**, which its stdio calls (through `fstat`) for
+  every line printed, takes 11 ms on the TT in its `mktime`: the port
+  has its own, from TOS's clock (`Engine/src/filesystem.c`). And the
+  three quarters of a second the original waits after printing the
+  setup file's name is gone.
+
+What is left on the TT is spread thin. The largest piece is STDL
+measuring the display's rate as it starts and as it sets the mode, a
+third of a second each time, up to a second in all.
+
 ## The game logic
 
 `tools/logic_bench.sh` plays the three demos whole with nothing drawn,
