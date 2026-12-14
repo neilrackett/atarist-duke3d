@@ -522,12 +522,12 @@ each frame also waits for its tiles.
   on a TT with 4 MB and no TT-RAM; one with 14 MB has 6.8 MB.
 - **What the game prints once its screen is up** (a level's name, the
   accelerator's lines, a timedemo's end) is not shown: STDL drops it
-  until the screen goes (`STDL_UseConsole`). TOS drew it into the first
-  of the screen's three pages, where nothing drew over it: on a TT, in
-  Hatari, a timedemo's lines were in the band above the picture in 179
-  of its 370 frames. Hatari's `--conout 2` still has every line, the
-  bench tools wait for them there, and an error is printed after the
-  screen has gone, on the desktop.
+  until the screen goes (`STDL_UseConsole`, STDL v1.41.0). TOS drew it
+  into the first of the screen's three pages, where nothing drew over
+  it: on a TT, in Hatari, a timedemo's lines were in the band above the
+  picture in 179 of its 370 frames. Hatari's `--conout 2` still has
+  every line, the bench tools wait for them there, and an error is
+  printed after the screen has gone, on the desktop.
 - **The ST build** shows the screen in 16 colours: with the accelerator,
   the Atari's choice; without it, the choice of STDL's experimental
   68000 add-on. Without the accelerator its chunky frames (`+dump`) show
