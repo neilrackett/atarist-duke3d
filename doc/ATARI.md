@@ -40,6 +40,8 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 | `+scchunky`, `+scsmall=N` | on a TT or a Falcon, send the accelerator's view as pixels, as on an ST; draw pictures of at most N pixels over its view on the Atari (2,400; 0 for none) |
 | `+bench=N`, `+frames=N`, `+check`, `+dump=N` | the timedemo: a demo (`/dDEMO3.DMO`) played N tics a frame, the times to `BENCH.LOG` |
 | `+nodraw`, `+state=N` | the timedemo draws nothing, for the logic's time alone; the state `+check` hashes, after tic N, as text in `STATE.TXT` |
+| `+sound`, `+nosound` | sound effects on or off: on by default on a TT or a Falcon, off in the timedemo and in `DUKE3DST.TOS` ("Sound", below) |
+| `+fxtest=N[,N]`, `+fxcheck` | play sounds N (their numbers in `SOUNDS.CON`), 2.5 s apart, as the game starts; check the mixer's assembler against its C and time both |
 
 `tools/hatari_bench.sh` runs a timedemo in Hatari, and
 `tools/emumd_bench.sh` the same with the Duke3D Accelerator, in EmuMD.
@@ -500,6 +502,57 @@ for E1L1) are several times the cache: the load and DEMO3's first 10
 frames read 864 KB. In Hatari the disk takes no time, but on a real one
 each frame also waits for its tiles.
 
+## Sound
+
+The sound effects play on a mixer of the port's own,
+`Game/src/audiolib/fx_atari.c`, in place of the Apogee Sound System's,
+which reads each sample through a cubic in doubles and divides once a
+sample a voice: library calls on a 68030 with no FPU. The DMA sound
+plays a ring of 4,096 bytes of ST-RAM round and round, at 12,517 Hz,
+8 bits, mono (`STDL_PlaySampleLoop`), and on each vertical blank
+(`STDL_AddVBL`) the mixer clears what the DMA has played and mixes the
+voices up to 512 samples (41 ms) ahead of it. So a sound is heard a
+vertical blank or two after the game starts it, however long its frame
+takes. STDL's own audio device, filled from the game's loop, would hold
+each sound back by 164 ms or more, and fall silent in any frame over
+150 ms.
+
+A voice steps through its samples at its rate times its pitch, nearest
+sample, no interpolation, through a table for its volume (64 levels, as
+the original's) into a sum, which a table clips to 8 bits. The game gets
+8 voices; when they are all in use, a new sound takes the place of the
+one with the lowest priority, the oldest of equals, as the original's
+does. On a 68030 the inner loop is six instructions of assembler, and
+the first voice of each vertical blank writes its samples where the
+others add theirs. The clip writes two samples a word into ST-RAM. All
+the game's VOCs and WAVs play: 8 and 16 bits, 5,988 to 22,050 Hz, with
+their loops. Recorded in Hatari, the five tried (`KICKHIT`, `LAND02`,
+`CHAINGUN`, `SHOTGUN7` at 16 bits and `BONUS` at 22,050 Hz) match their
+files resampled to 12,517 Hz.
+
+What it costs, sound off against on (`+sound`), in Hatari, in ms a frame:
+
+| | without | with | voices at once |
+| --- | --- | --- | --- |
+| TT, `DUKE3D.TOS`, DEMO3's first 300 frames | 209.98 | 214.70 (+2.2%) | 1.4 |
+| TT, `DUKE3DP.TOS`, its first 120 | 223.46 | 229.44 (+2.7%) | 1.8 |
+| TT with the Duke3D Accelerator (EmuMD), its first 120 | 38.15 | 40.42 (+5.9%) | 4.1 |
+| Falcon, `DUKE3D.TOS`, its first 60 | 546.88 | 576.49 (+5.4%) | 1.5 |
+| STE, `DUKE3DST.TOS`, its first 30 | 4,497 | 6,269 (+39%) | 0.8 |
+
+A voice's sample takes 0.73 µs on a TT (2.0 in C), 1.66 on a Falcon,
+and 19 on an STE, in C. The cost follows the voices playing, which
+follows the game's speed: at 26 frames a second with the accelerator, a
+TT mixes three times the voices it does at 5. (Voices at once: the
+samples of voices mixed over the frames' time, at 12,517 a second.)
+
+The game logic counts the voices each sound has playing (the CON's
+`ifsound`, the actors), so with sound a demo plays its pictures as
+before but its state differs. The timedemo leaves sound off, so that its
+times and `+check` compare with the runs above; `+sound` puts it on.
+`DUKE3DST.TOS` has the mixer too, off unless `+sound`: on an STE it
+made each frame 39% longer, with less than one voice playing at a time.
+
 ## Known limits
 
 - **With the accelerator:**
@@ -510,7 +563,9 @@ each frame also waits for its tiles.
   - the menus, the help, the console, the automap, a camera's view and views taller than 200 rows (320x240 with a large view) go back to pixels, which the Atari converts, or to the Atari's own drawing;
   - the RP2040's RAM holds 384 walls in view, where the demos want 81 at most, and 60 pictures over the view, where they want 40. A frame past that leaves walls or pictures out, and `BENCH.LOG`'s SidecarT line says it "ran out of" something;
   - the pack holds the tiles the level's sprites can show and those play spawns (`spawned[]` in `Game/src/sc_duke.c`), but a tile the game picks that neither has is drawn as nothing ("ran out of 0008"): two unnamed ones, 13 times in DEMO2.
-- **No sound or music:** they are stubbed out.
+- **No music:** the game's MIDI is not played.
+- **No sound effects on an ST** unless `+sound`: its mixer is C, too
+  slow for an STE or a Mega STE to play the game with ("Sound").
 - **Memory on a TT or a Falcon:** the program takes 2.9 MB (its code,
   data and the game's arrays), and STDL's screen up to 0.5 MB of ST-RAM;
   the rest is the art cache. A TT with 2 MB of ST-RAM and 4 MB of TT-RAM

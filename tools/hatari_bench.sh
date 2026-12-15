@@ -17,6 +17,8 @@
 #   TOS       the TOS image (default tmp/tos/etos512uk.img)
 #   SHOT=1    a screenshot after the end (tmp/runs/NAME/shots)
 #   MEMSIZE   an ST's ST-RAM in MB (default 4)
+#   RECORD=1  the run's sound in tmp/runs/NAME/sound.wav, at 44100Hz (the
+#             game's effects want +sound in ARGS: the timedemo is silent)
 #
 # Hatari runs cycle-exact, as a TT with 4MB of ST-RAM and 16MB of TT-RAM
 # (a Falcon with 14MB), fast-forwarded: the program's own clock is the
@@ -35,6 +37,8 @@ HATARI=${HATARI:-/Applications/Hatari.app/Contents/MacOS/hatari}
 # No window (STDL's skill): nothing on the desktop, and no key typed there
 # reaches the run. SDL_VIDEODRIVER=cocoa shows one.
 export SDL_VIDEODRIVER=${SDL_VIDEODRIVER:-dummy}
+# and no sound on the host's speakers: Hatari still makes it, to record
+export SDL_AUDIODRIVER=${SDL_AUDIODRIVER:-dummy}
 RUN=$ROOT/tmp/runs/$NAME
 
 rm -rf "$RUN"
@@ -53,12 +57,22 @@ case $MACHINE in
 esac
 
 FIFO=$RUN/fifo
+SOUNDOPTS="--sound off"
+if [ "${RECORD:-0}" = 1 ]; then
+  # the capture's file is a setting of the configuration's alone
+  printf '[Sound]\nszYMCaptureFileName = %s\n' "$RUN/sound.wav" > "$RUN/hatari.cfg"
+  SOUNDOPTS="--configfile $RUN/hatari.cfg --sound 44100"
+fi
 "$HATARI" --tos "$TOS" $MACHOPTS --cpu-exact on --compatible on \
-  --fast-forward on --confirm-quit false --fast-boot on --sound off \
+  --fast-forward on --confirm-quit false --fast-boot on $SOUNDOPTS \
   --statusbar off --conout 2 --cmd-fifo "$FIFO" \
   --screenshot-dir "$RUN/shots" --screenshot-format png \
   "$RUN/hd/$(basename "$PROG")" > "$RUN/hatari.log" 2> "$RUN/hatari.err" &
 HPID=$!
+if [ "${RECORD:-0}" = 1 ]; then
+  for i in $(seq 1 50); do [ -p "$FIFO" ] && break; sleep 0.1; done
+  echo "hatari-shortcut recsound" > "$FIFO"
+fi
 
 start=$(date +%s)
 while :; do
@@ -78,6 +92,10 @@ done
 
 if [ "${SHOT:-0}" = 1 ] && [ -p "$FIFO" ]; then
   echo "hatari-shortcut screenshot" > "$FIFO"
+  sleep 1
+fi
+if [ "${RECORD:-0}" = 1 ] && [ -p "$FIFO" ]; then
+  echo "hatari-shortcut recsound" > "$FIFO"
   sleep 1
 fi
 kill $HPID 2>/dev/null

@@ -62,7 +62,14 @@ void SoundStartup(void)
 	
     if (status != FX_Ok)
     {
+#ifdef PORT_STDL
+        // no DMA sound (a plain ST), or no ST-RAM for its ring: silent
+        printf("No sound effects: %s\n", FX_ErrorString(FX_Error));
+        FXDevice = SC_Unknown;
+        return;
+#else
         Error(EXIT_FAILURE, FX_ErrorString(FX_Error));
+#endif
     }
 
     FX_SetVolume(FXVolume);
@@ -216,6 +223,14 @@ void playmusic(char  *fn)
     PlayMusic(fn);
 }
 
+/* the word at 0x14 of a sound's file, little-endian as the PC read it: a
+   VOC's offset of its first block (a WAV's format, 1), which the looped
+   sounds pass as their loop's start */
+static uint16_t header_word(const uint8_t *p)
+{
+    return (uint16_t)(p[0x14] | p[0x15] << 8);
+}
+
 uint8_t  loadsound(uint16_t num)
 {
     int32_t   fp, l;
@@ -358,7 +373,7 @@ int xyzsound(short num,short i,int32_t x,int32_t y,int32_t z)
 
         if(Sound[num].num > 0) return -1;
 
-        start = *(uint16_t *)(Sound[num].ptr + 0x14);
+        start = header_word(Sound[num].ptr);
 
         if(*Sound[num].ptr == 'C')
             voice = FX_PlayLoopedVOC( Sound[num].ptr, start, start + soundsiz[num],
@@ -420,13 +435,13 @@ void sound(short num)
     {
         if(*Sound[num].ptr == 'C')
         {
-            start = (int32_t)*(uint16_t *)(Sound[num].ptr + 0x14);
+            start = header_word(Sound[num].ptr);
             voice = FX_PlayLoopedVOC( Sound[num].ptr, start, start + soundsiz[num],
                     pitch,LOUDESTVOLUME,LOUDESTVOLUME,LOUDESTVOLUME,soundpr[num],num);
         }
         else
         {
-            start = (int32_t)*(uint16_t *)(Sound[num].ptr + 0x14);
+            start = header_word(Sound[num].ptr);
             voice = FX_PlayLoopedWAV( Sound[num].ptr, start, start + soundsiz[num],
                     pitch,LOUDESTVOLUME,LOUDESTVOLUME,LOUDESTVOLUME,soundpr[num],num);
         }

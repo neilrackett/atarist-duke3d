@@ -714,8 +714,13 @@ void CONFIG_ReadSetup( void )
 
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "MusicDevice",&MusicDevice);
 #ifdef PORT_STDL
-   // No SDL_mixer behind STDL's SDL2: the Atari build runs silent for now.
-   FXDevice = SC_Unknown;
+   // The Atari's effects are its own mixer's (audiolib/fx_atari.c), on
+   // whatever the configuration says: the builds before it wrote
+   // SC_Unknown there, and the game's own switch is SoundToggle. The
+   // command line, the build and the timedemo can still turn them off
+   // (port_settings, game.c). No music yet: no SDL_mixer behind STDL's
+   // SDL2.
+   FXDevice = SC_SoundScape;
    MusicDevice = SC_Unknown;
 #endif
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "FXVolume",&FXVolume);
@@ -726,10 +731,18 @@ void CONFIG_ReadSetup( void )
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "AmbienceToggle",&AmbienceToggle);
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "OpponentSoundToggle",&OpponentSoundToggle);
 	
+#ifdef PORT_STDL
+   // the DMA's 12517Hz, 8 bits and mono, and 8 voices (fx_atari.c)
+   NumVoices = 8;
+   NumChannels = 1;
+   NumBits = 8;
+   MixRate = 12517;
+#else
    NumVoices = 32;
    NumChannels = 2;
    NumBits = 16;
    MixRate = 44100;
+#endif
 	
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "MidiPort",&MidiPort);
    SCRIPT_GetNumber( scripthandle, "Sound Setup", "ReverseStereo",&ReverseStereo);

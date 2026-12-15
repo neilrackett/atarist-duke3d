@@ -92,6 +92,8 @@ ENGINE_SRCS = \
 	Engine/src/stdl_bench.c \
 	Engine/src/tiles.c
 
+# The sound effects play on the port's own mixer (fx_atari.c), in place of
+# the Apogee Sound System's (fx_man.c, multivoc.c and the rest of audiolib/).
 GAME_SRCS = \
 	Game/src/actors.c \
 	Game/src/animlib.c \
@@ -111,13 +113,7 @@ GAME_SRCS = \
 	Game/src/scriplib.c \
 	Game/src/sector.c \
 	Game/src/sounds.c \
-	Game/src/audiolib/dpmi.c \
-	Game/src/audiolib/dsl.c \
-	Game/src/audiolib/fx_man.c \
-	Game/src/audiolib/ll_man.c \
-	Game/src/audiolib/multivoc.c \
-	Game/src/audiolib/mv_mix.c \
-	Game/src/audiolib/mvreverb.c \
+	Game/src/audiolib/fx_atari.c \
 	Game/src/audiolib/pitch.c \
 	Game/src/midi/sdl_midi.c
 

@@ -7827,6 +7827,7 @@ void compilecons(void)
 
 #ifdef PORT_STDL
 static void port_settings(void);
+static void port_fx_test(void);
 #endif
 
 void Startup(void)
@@ -7892,6 +7893,9 @@ void Startup(void)
    /* SBF - wasn't sure if swapping them would harm anything. */
    puts("Checking sound inits.");
    SoundStartup();
+#ifdef PORT_STDL
+   port_fx_test();
+#endif
    puts("Checking music inits.");
    MusicStartup();
 
@@ -8252,6 +8256,77 @@ static void args_from_file(int *argc, char ***argv)
  */
 static int port_detail = -1, port_size = -1, port_poison;
 
+/* +sound, +nosound: the sound effects on or off, whatever the build and
+   the timedemo would have (port_settings) */
+static int port_sound = -1;
+#ifdef M68K_020
+#define PORT_SOUND_BUILD 1
+#else
+#define PORT_SOUND_BUILD 0
+#endif
+
+/* +fxtest=N[,N...]: each sound N played alone at start-up, at its own
+   pitch and the loudest level, 2.5 seconds apart, for a recording of the
+   run (tools/hatari_bench.sh's RECORD=1) to be compared with its file */
+static char port_fxtest[64];
+/* +fxcheck: the mixer's loop against its C twin, and their times */
+static int port_fxcheck;
+
+static void port_fx_test(void)
+{
+	const char *p = port_fxtest;
+
+	if (port_fxcheck)
+		FX_Check(2000);
+
+	while (*p && FXDevice != SC_Unknown)
+	{
+		const int num = atoi(p);
+		uint32_t t;
+
+		if (num >= 0 && num < NUM_SOUNDS &&
+		    (Sound[num].ptr != 0 || loadsound(num)))
+		{
+			printf("fxtest: %d %s, %ld bytes\n", num, sounds[num],
+			       (long)soundsiz[num]);
+			if (*Sound[num].ptr == 'C')
+				FX_PlayVOC3D(Sound[num].ptr, 0, 0, 0, 255, num);
+			else
+				FX_PlayWAV3D(Sound[num].ptr, 0, 0, 0, 255, num);
+		}
+		for (t = getticks(); getticks() - t < 2500; )
+			_idle();
+		while (*p && *p != ',')
+			p++;
+		if (*p == ',')
+			p++;
+	}
+}
+
+/* the timedemo's last lines: the accelerator's, and the sound's */
+static void port_bench_extra(char *buf, int size)
+{
+	int n = 0;
+#ifdef SIDECART
+	sc_stats(buf, size);
+	n = (int)strlen(buf);
+	if (n > 0 && n < size - 1)
+		buf[n++] = '\n';
+#endif
+	FX_Stats(buf + n, size - n);
+	if (FXDevice != SC_Unknown)
+	{
+		int32_t i, counted = 0;
+
+		/* the game's count of its sounds' voices, which the callbacks
+		   bring down: no more than play, or one went missing */
+		for (i = 0; i < NUM_SOUNDS; i++)
+			counted += Sound[i].num;
+		n = (int)strlen(buf);
+		snprintf(buf + n, size - n, ", the game counts %ld", (long)counted);
+	}
+}
+
 #ifdef SIDECART
 /* +catchup=N: the most tics a frame runs with the accelerator, 0 for as
    many as the clock owes (a second's at most). The game owes a tic every
@@ -8339,6 +8414,14 @@ static void port_options(int *argc, char **argv)
 			port_detail = atoi(a + 8);
 		else if (strncmp(a, "+size=", 6) == 0)
 			port_size = atoi(a + 6);
+		else if (strcmp(a, "+sound") == 0)
+			port_sound = 1;
+		else if (strcmp(a, "+nosound") == 0)
+			port_sound = 0;
+		else if (strncmp(a, "+fxtest=", 8) == 0)
+			snprintf(port_fxtest, sizeof(port_fxtest), "%s", a + 8);
+		else if (strcmp(a, "+fxcheck") == 0)
+			port_fxcheck = 1;
 #ifdef SIDECART
 		else if (strcmp(a, "+nosidecart") == 0)
 			sc_disabled = 1;
@@ -8364,6 +8447,15 @@ static void port_settings(void)
 		ud.detail = port_detail;
 	if (port_size >= 0)
 		ud.screen_size = port_size;
+	/* The sound effects play on a TT or a Falcon (the 68030's build), not
+	   on an ST's, whose 68000 they would cost too much, and not in the
+	   timedemo: the game asks whether a sound still plays (Sound[].num),
+	   and a sound ends after so many of the DMA's samples, not tics, so
+	   the demo's logic would follow the frames' times and the hashes of
+	   +check with it. */
+	if (port_sound == 0 || (port_sound < 0 &&
+	                        (stdl_bench_tics || !PORT_SOUND_BUILD)))
+		FXDevice = SC_Unknown;
 }
 
 /* The game's state after a tic, for the timedemo's check: every sprite in
@@ -8686,8 +8778,10 @@ int main(int argc,char  **argv)
        findGRPToUse(grp);
        FixFilePath(grp);
        sc_start(grp[0] ? grp : "DUKE3D.GRP");
-       stdl_bench_extra = sc_stats;
    }
+#endif
+#ifdef PORT_STDL
+   stdl_bench_extra = port_bench_extra;
 #endif
    puts("Loading palette/lookups.");
     if( setgamemode(ScreenWidth,ScreenHeight) < 0 )

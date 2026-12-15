@@ -71,4 +71,11 @@ int32_t FX_Pan3D( int handle, int angle, int distance );
 int32_t FX_StopSound( int handle );
 int32_t FX_StopAllSounds( void );
 
+#ifdef PORT_STDL
+/* the Atari's mixer (fx_atari.c): the timedemo's line, and its loop
+   against its C twin, the runs that differ */
+void FX_Stats( char *buf, int size );
+int FX_Check( int runs );
+#endif
+
 #endif
