@@ -96,7 +96,7 @@ msg_not_ready:
 	dc.b "Duke3D Accelerator not responding",$d,$a,0
 msg_footer:
 	dc.b "GPLv3 (c)2026 Neil Rackett",$d,$a,$d,$a
-	dc.b "Duke Nukem 3D for the Atari TT",$d,$a
+	dc.b "Get Duke3D from neilrackett.com/atarist",$d,$a
 	dc.b "Run DUKE3D.TOS from GEM Desktop",$d,$a,$d,$a,0
 	even
 ; Non-zero end marker: firmware.py trims trailing zero bytes and needs an
