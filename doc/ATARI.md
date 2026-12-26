@@ -518,7 +518,8 @@ plays a ring of 4,096 bytes of ST-RAM round and round, at 12,517 Hz,
 (`STDL_AddVBL`) the mixer clears what the DMA has played and mixes the
 voices up to 512 samples (41 ms) ahead of it. So a sound is heard a
 vertical blank or two after the game starts it, however long its frame
-takes. STDL's own audio device, filled from the game's loop, would hold
+takes. The DMA's position is rounded down to a word: a Falcon's can be
+odd, and the writes go two samples at a time. STDL's own audio device, filled from the game's loop, would hold
 each sound back by 164 ms or more, and fall silent in any frame over
 150 ms.
 

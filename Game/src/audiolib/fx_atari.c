@@ -422,8 +422,9 @@ static int fx_mix_voice(FXVoice *v, int16_t *dst, int n, int store)
     return 1;
 }
 
-/* n sums (n even) clipped into d, two samples a write: d is ST-RAM, which
-   a TT reaches 16 bits at a time */
+/* n sums (n even, and never 0: 1 or less would go round 65,536 times)
+   clipped into d, two samples a write: d is ST-RAM, which a TT reaches
+   16 bits at a time */
 static void fx_clip_out(const int16_t *sum, int8_t *d, int n)
 {
 #ifdef __m68k__
@@ -479,10 +480,16 @@ static void fx_run(int n)
 
 /* Each vertical blank: what the DMA played since the last cleared, so
    that a late VBL plays silence and not the ring again, then the voices
-   mixed up to FX_LEAD ahead of the DMA */
+   mixed up to FX_LEAD ahead of the DMA.
+
+   The position is rounded down to a word, so that every run mixed is
+   even, as fx_clip_out needs. An STE's or a TT's counter steps in words,
+   but a Falcon's, in Hatari at least, gives odd bytes too, and a run of
+   one sample then wrote 128 KB from the ring on: over the program, which
+   on TOS 4.04 lies just above it (bombs in the first demo). */
 static void fx_vbl(void)
 {
-    const int play = (int)STDL_SamplePosition();
+    const int play = (int)STDL_SamplePosition() & ~1;   /* < 0 stays so */
     int played, mixed, ahead;
 
     if (play < 0)
