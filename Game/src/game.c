@@ -3272,7 +3272,7 @@ void displayrooms(short snum,int32_t smoothratio)
     int32_t tposx,tposy,i;
     short tang;
 #ifdef PORT_STDL
-    int halfdetail = 0;
+    int halfdetail = 0, halfcols, halfrows;
 #endif
 #ifdef SIDECART
     int sc_drawn, sc_tilt = 0, sc_pl = 0;
@@ -3340,6 +3340,16 @@ void displayrooms(short snum,int32_t smoothratio)
            unless the view tilts (sc_duke.c) */
         sc_pl = !screencapt && sc_planes_frame();
 #endif
+#ifdef PORT_STDL
+        halfcols = ud.detail==0;
+        halfrows = halfview_moving(p->posx,p->posy,p->posz+p->pyoff,
+                                   p->ang+p->look_ang,p->horiz+p->horizoff);
+#ifdef SIDECART
+        /* its pixels are half as wide, and it draws all the rows */
+        if (sc_active())
+            halfcols = 1, halfrows = 0;
+#endif
+#endif
         if(screencapt)
         {
             tiles[MAXTILES-1].lock = 254;
@@ -3353,13 +3363,11 @@ void displayrooms(short snum,int32_t smoothratio)
             ;
 #endif
 #ifdef PORT_STDL
-        /* low detail: the view half as wide, doubled out (halfview.c) */
-        else if( ( ud.detail==0
-#ifdef SIDECART
-                   || sc_active()
-#endif
-                 ) && !( ud.screen_tilting && p->rotscrnang ) &&
-                 (halfdetail = setviewtohalf()) != 0 )
+        /* low detail: the view half as wide; and half as tall while it
+           moves (halfview.c) */
+        else if( ( halfcols || halfrows ) &&
+                 !( ud.screen_tilting && p->rotscrnang ) &&
+                 (halfdetail = setviewtohalf(halfcols,halfrows)) != 0 )
             ;
 #endif
         else if( ( ud.screen_tilting && p->rotscrnang ) || ud.detail==0 )
@@ -8255,7 +8263,8 @@ static void args_from_file(int *argc, char ***argv)
  * The port's own options, which start with '+' and are taken out before
  * the game reads the rest: +bench=N plays the demo (/d, or DEMO1.DMO) N
  * tics a frame as fast as it goes and ends (stdl_bench.h); +check hashes
- * each tic's state and each frame's picture; +frames=N stops after N.
+ * each tic's state and each frame's picture; +frames=N stops after N;
+ * +skip=N plays the first N tics undrawn.
  */
 static int port_detail = -1, port_size = -1, port_poison;
 
@@ -8401,6 +8410,8 @@ static void port_options(int *argc, char **argv)
 			bench_statetic = atoi(a + 7);
 		else if (strncmp(a, "+frames=", 8) == 0)
 			stdl_bench_maxframes = atoi(a + 8);
+		else if (strncmp(a, "+skip=", 6) == 0)
+			stdl_bench_skip = atoi(a + 6);
 		else if (strcmp(a, "+hold") == 0)
 			stdl_bench_hold = 1;
 		else if (strncmp(a, "+poison=", 8) == 0)
@@ -8413,6 +8424,8 @@ static void port_options(int *argc, char **argv)
 			stdl_bench_dump = atoi(a + 6);
 		else if (strcmp(a, "+screencheck") == 0)
 			stdl_bench_screencheck = 1;
+		else if (strncmp(a, "+halfrows=", 10) == 0)
+			halfview_rows = atoi(a + 10);
 		else if (strncmp(a, "+detail=", 8) == 0)
 			port_detail = atoi(a + 8);
 		else if (strncmp(a, "+size=", 6) == 0)
@@ -9069,9 +9082,11 @@ int main(int argc,char  **argv)
 
         checksync();
 
+#ifndef PORT_STDL	/* no "UNREGISTERED SHAREWARE" over the view */
 		if (VOLUMEONE)
         	if(ud.show_help == 0 && show_shareware > 0 && (ps[myconnectindex].gm&MODE_MENU) == 0 )
             	rotatesprite((320-50)<<16,9<<16,65536L,0,BETAVERSION,0,0,2+8+16+128,0,0,xdim-1,ydim-1);
+#endif
 
         nextpage();
     }
@@ -9482,7 +9497,8 @@ int32_t playback(void)
         if(foundemo && stdl_bench_tics)
         {
             uint32_t bt = stdl_bench_now();
-            for (t = 0; t < stdl_bench_tics && ud.reccnt > 0; t++)
+            const int32_t skip = stdl_bench_skip;
+            for (t = 0; t < (skip ? skip : stdl_bench_tics) && ud.reccnt > 0; t++)
             {
                 if ((i == 0) || (i >= RECSYNCBUFSIZ))
                 {
@@ -9515,6 +9531,11 @@ int32_t playback(void)
             stdl_bench_acc[BENCH_LOGIC] += stdl_bench_now() - bt;
             if (ps[myconnectindex].gm & (MODE_EOL|MODE_END|MODE_RESTART))
                 stdl_bench_finish("left the demo");
+            if (skip)
+            {
+                stdl_bench_skipped();
+                continue;
+            }
         }
         else
 #endif
@@ -9657,9 +9678,11 @@ int32_t playback(void)
             ud.camera_time = totalclock+(TICRATE*2);
         }
 
+#ifndef PORT_STDL	/* nor here (above) */
 		if (VOLUMEONE)
 			if( ud.show_help == 0 && (ps[myconnectindex].gm&MODE_MENU) == 0 )
 				rotatesprite((320-50)<<16,9<<16,65536L,0,BETAVERSION,0,0,2+8+16+128,0,0,xdim-1,ydim-1);
+#endif
 
 		getpackets();
         nextpage();

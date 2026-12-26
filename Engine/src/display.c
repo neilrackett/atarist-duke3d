@@ -311,6 +311,38 @@ static void copy_box(int x, int y, int w, int h)
 	SDL_CHECK_SUCCESS(SDL_RenderCopy(renderer, texture, &r, &r));
 }
 
+const uint8_t *display_shown_page(void)
+{
+	const Uint8 *shown = NULL;
+
+	STDL_SDL2_GetShownPage(renderer, &shown, NULL);
+	return shown;
+}
+
+struct planes_box planes_box = {0, 0, 0, 0, 0, 2};
+
+int planes_onto_box(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
+                    int *fresh)
+{
+	struct planes_box *b = &planes_box;
+	const int same = b->on && b->x1 == x1 && b->y1 == y1 && b->x2 == x2 &&
+	                 b->y2 == y2;
+
+	*fresh = b->on && (b->x1 < x1 || b->y1 < y1 || b->x2 > x2 || b->y2 > y2);
+	/* a box of its own: the pages may owe groups in it that STDL drew */
+	if (!same)
+		b->owe = 2;
+	b->on = 1;
+	b->x1 = x1, b->y1 = y1, b->x2 = x2, b->y2 = y2;
+	return b->owe > 0;
+}
+
+/* what was drawn (sc_drawn, or halfview_rest) when the rest of the screen
+   was last copied with planes in the view's box, and whose planes: the
+   accelerator's 1, the Atari's own view's 2, 0 for none */
+static uint32_t pl_drawn;
+static int pl_whose;
+
 /*
  * The 3D view is new every frame: its box, out to whole 16-pixel groups,
  * converts without STDL's compare. The rest (status bar, border) is
@@ -321,19 +353,8 @@ static void copy_box(int x, int y, int w, int h)
 int sc_present_planes(int *fresh);
 void sc_palette(const uint8_t *bgrx);
 
-/* sc_drawn when the rest of the screen was last copied with planes in
-   the view's box, and the planes presents that copied none of it */
-static uint32_t pl_drawn;
+/* the planes presents that copied none of the rest of the screen */
 unsigned long sc_copies_left;
-
-/* the page STDL shows, for sc_duke.c */
-const uint8_t *display_shown_page(void)
-{
-	const Uint8 *shown = NULL;
-
-	STDL_SDL2_GetShownPage(renderer, &shown, NULL);
-	return shown;
-}
 
 #ifndef M68K_020
 /* an ST's screen: sc_duke.c's 16 colours (rgb, 0-255) and the map onto
@@ -387,18 +408,24 @@ static void present_framebuffer(void)
 	int w = surface->w, h = surface->h;
 	int x0 = windowx1 & ~15, x1 = (windowx2 + 16) & ~15;
 	int y0 = windowy1, y1 = windowy2 + 1;
-#ifdef SIDECART
-	int fresh = 0;
+	int fresh = 0, whose = 0;
+	uint32_t drawn = 0;
 
-	if (sc_present_planes(&fresh))
+	/* the Atari's own view, or the accelerator's, onto the page as planes */
+	if (halfview_present(&fresh))
+		whose = 2, drawn = halfview_rest;
+#ifdef SIDECART
+	else if (sc_present_planes(&fresh))
+		whose = 1, drawn = sc_drawn;
+#endif
+	if (whose)
 	{
 		const int rest = y0 > 0 || y1 < h || x0 > 0 || x1 < w;
 
-		/* the view's box is the cartridge's: the rest, compared unless
-		   the planes were there before, and only if something was drawn
-		   since it was last copied (the status bar is drawn when what
-		   it shows changes) */
-		if (rest && (fresh || sc_drawn != pl_drawn))
+		/* the view's box is done: the rest, compared unless planes were
+		   there before, and only if something was drawn since it was last
+		   copied (the status bar is drawn when what it shows changes) */
+		if (rest && (fresh || whose != pl_whose || drawn != pl_drawn))
 		{
 			STDL_SDL2_SetCompare(renderer, !fresh);
 			copy_box(0, 0, w, y0);
@@ -406,7 +433,8 @@ static void present_framebuffer(void)
 			copy_box(0, y0, x0, y1 - y0);
 			copy_box(x1, y0, w - x1, y1 - y0);
 			STDL_SDL2_SetCompare(renderer, 1);
-			pl_drawn = sc_drawn;
+			pl_drawn = drawn;
+			pl_whose = whose;
 		}
 		else
 		{
@@ -429,14 +457,23 @@ static void present_framebuffer(void)
 				       w - 16, 0, 16);
 				copy_box(w - 16, h - 1, 16, 1);
 			}
-			if (rest)
+#ifdef SIDECART
+			if (rest && whose == 1)
 				sc_copies_left++;
+#endif
 		}
 		SDL_RenderPresent(renderer);
 		return;
 	}
-	/* copied whole: the next planes present copies again */
-	pl_drawn = sc_drawn - 1;
+	/* STDL's to convert: the view, and the planes last put on the screen
+	   that it doesn't cover, as STDL's copy of the screen there is what it
+	   had before them. The next planes present copies the rest again */
+	fresh |= planes_box.on &&
+	         (planes_box.x1 < x0 || planes_box.y1 < y0 ||
+	          planes_box.x2 >= x1 || planes_box.y2 >= y1);
+	pl_whose = 0;
+	planes_box.on = 0;
+	planes_box.owe = 2;
 	if (fresh)
 	{
 #ifndef M68K_020
@@ -451,7 +488,6 @@ static void present_framebuffer(void)
 		SDL_RenderPresent(renderer);
 		return;
 	}
-#endif
 
 	if (x1 > w) x1 = w;
 	if (y1 > h) y1 = h;

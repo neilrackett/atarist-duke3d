@@ -35,6 +35,7 @@ int32_t stdl_bench_tics;
 int32_t stdl_bench_check;
 int32_t stdl_bench_nodraw;
 int32_t stdl_bench_maxframes;
+int32_t stdl_bench_skip;
 int32_t stdl_bench_hold;
 int32_t stdl_bench_screencheck;
 
@@ -50,6 +51,63 @@ static int td_w, td_h, td_pitch;
 int32_t stdl_bench_dump;
 int32_t stdl_bench_fullcopy;
 
+/* The page shown, its planes back to pixels, w a row: what was seen,
+   where the game's own pixels may lack the view (halfview.c's and the
+   cartridge's planes are on the page and not in them). NULL if there is no
+   page of 8 planes, or an ST's 4 (pixels its 16 registers). */
+static const uint8_t *shown_pixels(void)
+{
+	static uint32_t *spread;	/* a byte's bits, one a pixel's byte */
+	static uint8_t *out;
+	const STDL_Surface *scr = STDL_GetVideoSurface();
+	const Uint8 *page = NULL;
+	int x, y, p, np;
+
+	if (td_renderer != NULL)
+		STDL_SDL2_GetShownPage(td_renderer, &page, NULL);
+	if (page == NULL || scr == NULL || (scr->planes != 8 && scr->planes != 4))
+		return NULL;
+	if (out == NULL)
+	{
+		out = malloc(td_w * td_h);
+		spread = malloc(256 * 2 * sizeof(uint32_t));
+		if (out == NULL || spread == NULL)
+			return NULL;
+		for (x = 0; x < 256; x++)
+			for (y = 0; y < 2; y++)
+			{
+				const int n = y ? x : x >> 4;
+				spread[x * 2 + y] = ((n >> 3) & 1) * 0x1000000UL |
+				                    ((n >> 2) & 1) * 0x10000UL |
+				                    ((n >> 1) & 1) * 0x100UL | (n & 1);
+			}
+	}
+	np = scr->planes;
+	page += (long)((scr->h - td_h) / 2) * scr->stride +
+	        ((((scr->w - td_w) / 2) & ~15) * np >> 3);
+	for (y = 0; y < td_h; y++)
+	{
+		const Uint8 *g = page + (long)y * scr->stride;
+		uint32_t *o = (uint32_t *)(out + y * td_w);
+
+		for (x = 0; x < td_w; x += 16, g += 2 * np, o += 4)
+		{
+			uint32_t a = 0, b = 0, c = 0, d = 0;
+			for (p = np - 1; p >= 0; p--)
+			{
+				const uint32_t *l = spread + g[2 * p] * 2;
+				const uint32_t *r = spread + g[2 * p + 1] * 2;
+				a = (a << 1) | l[0];
+				b = (b << 1) | l[1];
+				c = (c << 1) | r[0];
+				d = (d << 1) | r[1];
+			}
+			o[0] = a, o[1] = b, o[2] = c, o[3] = d;
+		}
+	}
+	return out;
+}
+
 /* +dump: the last frame's pixels (FRAME.RAW, w x h) and colours
    (FRAME.PAL, 256 x RGB) */
 static void dump_frame(void)
@@ -63,40 +121,10 @@ static void dump_frame(void)
 	f = fopen("FRAME.RAW", "wb");
 	if (f != NULL)
 	{
-		/* the page shown, its planes back to pixels, where there is one of
-		   8 planes, or an ST's 4 (pixels its 16 registers): the cartridge's
-		   planes are on it and not in td_pixels */
-		const STDL_Surface *scr = STDL_GetVideoSurface();
-		const Uint8 *page = NULL;
-		uint8_t *row = malloc(td_w);
-
-		STDL_SDL2_GetShownPage(td_renderer, &page, NULL);
-		if (page != NULL && scr != NULL &&
-		    (scr->planes == 8 || scr->planes == 4) && row != NULL)
-		{
-			const int np = scr->planes;
-			page += (long)((scr->h - td_h) / 2) * scr->stride +
-			        ((((scr->w - td_w) / 2) & ~15) * np >> 3);
-			for (y = 0; y < td_h; y++)
-			{
-				const Uint8 *l = page + (long)y * scr->stride;
-				int x, p;
-				for (x = 0; x < td_w; x++)
-				{
-					const Uint8 *g = l + (x >> 4) * 2 * np;
-					const int bit = 15 - (x & 15);
-					uint8_t v = 0;
-					for (p = 0; p < np; p++)
-						v |= ((((g[2 * p] << 8) | g[2 * p + 1]) >> bit) & 1) << p;
-					row[x] = v;
-				}
-				fwrite(row, 1, td_w, f);
-			}
-		}
-		else
-			for (y = 0; y < td_h; y++)
-				fwrite(td_pixels + y * td_pitch, 1, td_w, f);
-		free(row);
+		const uint8_t *shown = shown_pixels();
+		for (y = 0; y < td_h; y++)
+			fwrite(shown ? shown + y * td_w : td_pixels + y * td_pitch, 1,
+			       td_w, f);
 		fclose(f);
 	}
 	c = STDL_SDL2_GetRegisterColours(td_renderer);
@@ -149,14 +177,11 @@ void stdl_bench_alloc(void)
 		td_frmhash = malloc(MAX_HASHES * sizeof(uint32_t));
 }
 
-void stdl_bench_start(void)
+/* the clocks, from here */
+static void td_zero(void)
 {
 	Uint32 convert, flip;
 
-	if (td_running)
-		return;
-	td_running = 1;
-	stdl_bench_alloc();
 	if (td_renderer != NULL)
 		STDL_SDL2_GetPresentTimes(td_renderer, &convert, &flip, 1);
 	memset(stdl_bench_acc, 0, sizeof(stdl_bench_acc));
@@ -171,6 +196,22 @@ void stdl_bench_start(void)
 		printf("timedemo start\n");
 		fflush(stdout);
 	}
+}
+
+void stdl_bench_start(void)
+{
+	if (td_running)
+		return;
+	td_running = 1;
+	stdl_bench_alloc();
+	if (stdl_bench_skip == 0)
+		td_zero();
+}
+
+void stdl_bench_skipped(void)
+{
+	stdl_bench_skip = 0;
+	td_zero();
 }
 
 int32_t stdl_bench_tic(uint32_t hash)
@@ -314,7 +355,11 @@ void stdl_bench_frame(struct SDL_Renderer *renderer, const uint8_t *pixels,
 		if (stdl_bench_dump > 1 && td_frames == (uint32_t)stdl_bench_dump)
 			dump_frame();
 		if (td_frmhash != NULL && td_nfrm < MAX_HASHES)
-			td_frmhash[td_nfrm++] = hash_pixels(pixels, w, h, pitch);
+		{
+			const uint8_t *shown = shown_pixels();
+			td_frmhash[td_nfrm++] = shown ? hash_pixels(shown, w, h, w)
+			                              : hash_pixels(pixels, w, h, pitch);
+		}
 		return;
 	}
 	if (stdl_bench_tics)

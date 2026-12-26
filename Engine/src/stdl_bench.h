@@ -29,6 +29,8 @@ extern int32_t stdl_bench_check;
 extern int32_t stdl_bench_nodraw;
 /* +frames=N: stop the timedemo after N frames (0: the whole demo). */
 extern int32_t stdl_bench_maxframes;
+/* +skip=N: play the demo's first N tics with nothing drawn or timed. */
+extern int32_t stdl_bench_skip;
 /* +hold: stay at the end rather than quit (for the profiler). */
 extern int32_t stdl_bench_hold;
 extern int32_t stdl_bench_screencheck;
@@ -53,6 +55,8 @@ int32_t stdl_bench_tic(uint32_t hash);
 void stdl_bench_alloc(void);
 /* The timedemo's first frame: the clocks start here, after the load. */
 void stdl_bench_start(void);
+/* The first +skip=N tics are done: the clocks start here instead. */
+void stdl_bench_skipped(void);
 /* 1 from the timedemo's first frame: the timer is then the demo's. */
 int stdl_bench_running(void);
 /* 1 once the timedemo has drawn its frames (+frames=N). */

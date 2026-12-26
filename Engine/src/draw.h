@@ -55,6 +55,52 @@ void msethlineshift(int32_t,int32_t);
 void thline(uint8_t*,int32_t,int32_t,int32_t,int32_t,uint8_t *);
 void thlineskipmodify(int32_t,uint32_t,uint32_t,int32_t,int32_t,uint8_t *);
 void tsethlineshift(int32_t,int32_t);
+#if defined(__m68k__) && !defined(DRAW_C)
+/* The hottest loops in 68000 assembler (draw_030.S), and for a TT or a
+   Falcon walls and slopes with their set-up (wall_030.S): the same pixels
+   as the C, which -DDRAW_C builds instead, for comparison. */
+#define DRAW_ASM 1
+
+/* a sprite of rotatesprite's that is not turned */
+struct d030_cols {
+    const int16_t *um, *dm;	/* the first row a column may draw, and the
+				   one after its last; */
+    int32_t clip;		/* the bytes to the next column's */
+    int32_t top, bottom;	/* the sprite's */
+    int32_t bx, xv;		/* across the texels, 16.16: the place before
+				   the first column's, and the step */
+    int32_t v, yv;		/* down them, 8.24: at top, and the step */
+    int32_t texrows;		/* the texels a column */
+    const uint8_t *tex, *pal;
+    uint8_t *dest;		/* the first column at top */
+    int32_t bpl, cols;		/* the screen's bytes a row; the columns, at
+				   least 1 */
+    int32_t opaque;		/* texel 255 drawn too */
+};
+void d030_spritecols(struct d030_cols *c);
+
+#ifdef M68K_020
+/* columns of a wall, in the order wall_030.S has them */
+struct d030_wall {
+    const int16_t *uwal, *dwal;	/* the wall's top and bottom in each, */
+    const int16_t *um, *dm;	/* what is left open there, */
+    const int32_t *swal, *lwal;	/* its size and its texels' column */
+    int32_t cols;		/* at least 1 */
+    int32_t y0;			/* um's and dm's row 0 */
+    int32_t xpan, width, rows;	/* the texture's, or with xnice width - 1 and
+				   with ynice rows' power of two */
+    int32_t xnice, ynice;
+    const uint8_t *tex;
+    int32_t yscale, zd, horiz, vis, shade, shademax;
+    const uint8_t *pal;
+    uint8_t *dest;		/* the first column's row 0 */
+    int32_t bpl, shift;
+    int32_t masked;		/* texel 255 left undrawn */
+};
+void d030_wallcols(struct d030_wall *w);
+#endif
+#endif
+
 void setupslopevlin(int32_t,intptr_t,int32_t);
 void slopevlin(intptr_t,uint32_t,intptr_t*,uint32_t,int32_t,int32_t,int32_t);
     

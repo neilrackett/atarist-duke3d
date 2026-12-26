@@ -166,6 +166,17 @@ extern uint32_t sc_drawn;
 #define SC_DREW() ((void)0)
 #endif
 
+/* The same where the drawing may be anywhere on the screen, by what is not
+   a rotatesprite: first the whole view into the game's pixels, if it is in
+   the half view alone (halfview.h) */
+#ifdef PORT_STDL
+#include "halfview.h"
+#define SCREEN_DREW() \
+	do { SC_DREW(); HALFVIEW_UNDER(0, 0, xdim - 1, ydim - 1); } while (0)
+#else
+#define SCREEN_DREW() SC_DREW()
+#endif
+
 #ifdef __cplusplus
 }
 #endif

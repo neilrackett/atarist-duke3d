@@ -38,10 +38,7 @@ void sethlinesizes(int32_t i1, int32_t _bits, const uint8_t * textureAddress)
     textureSetup = textureAddress;
 } 
 
-#if defined(__m68k__) && !defined(DRAW_C)
-/* The hottest loops in 68000 assembler (draw_030.S): the same pixels as
-   the C below, which -DDRAW_C builds instead, for comparison. */
-#define DRAW_ASM 1
+#ifdef DRAW_ASM
 void d030_vline4(int32_t rows, uint8_t *dest, int32_t bpl, int32_t shift);
 void d030_mvline4(int32_t rows, uint8_t *dest, int32_t bpl, int32_t shift);
 int32_t d030_vline1(int32_t vince, const uint8_t *pal, int32_t count, int32_t vplce,
@@ -721,6 +718,18 @@ static int32_t slopemach_ecx;
 static int32_t slopemach_edx;
 static uint8_t  slopemach_ah1;
 static uint8_t  slopemach_ah2;
+#if defined(DRAW_ASM) && defined(M68K_020)
+#define SLOPE_ASM 1
+/* wall_030.S: what a slope's columns share, in the order it reads them */
+static struct d030_slope {
+    int32_t x3, y3, mask;
+    intptr_t tex;
+    int32_t bpl, ushift, vshift;
+} slope_030;
+void d030_slopevlin(intptr_t dest, uint32_t recip, intptr_t *pal,
+                    int32_t count, uint32_t u, uint32_t v, int32_t a,
+                    int32_t step, const struct d030_slope *s);
+#endif
 static float asm2_f;
 typedef union { unsigned int i; float f; } bitwisef2i;
 void setupslopevlin(int32_t i1, intptr_t i2, int32_t i3)
@@ -734,6 +743,13 @@ void setupslopevlin(int32_t i1, intptr_t i2, int32_t i3)
     slopemach_ah2 = (slopemach_ah1 - (i1&0x1f)) & 0x1f;
     c.f = asm2_f = (float)asm1;
     asm2 = c.i;
+#ifdef SLOPE_ASM
+    slope_030.mask = slopemach_edx;
+    slope_030.tex = slopemach_ebx;
+    slope_030.bpl = slopemach_ecx;
+    slope_030.ushift = slopemach_ah2;
+    slope_030.vshift = slopemach_ah1;
+#endif
 }
 
 extern int32_t reciptable[2048];
@@ -801,6 +817,21 @@ void slopevlin(intptr_t i1, uint32_t i2, intptr_t* i3, uint32_t index, int32_t i
 #else
 //This is so bad to cast asm3 to int then float :( !!!
     float a = (float)(int32_t) asm3 + asm2_f;
+#endif
+#if defined(SLOPE_INT) && defined(SLOPE_ASM)
+    /* sums that a float holds as they are, as they nearly always are (no
+       step in the demos goes over): a column has at most 60 groups */
+    if ((uint32_t)(asm3 + (1 << 23)) < 1u << 24 &&
+        (uint32_t)(asm1 + (1 << 17)) < 1u << 18)
+    {
+        slope_030.x3 = globalx3;
+        slope_030.y3 = globaly3;
+        d030_slopevlin(i1, i2, &i3[index], i4,
+                       i5 + (uint32_t)globalx3 * (i2 << 3),
+                       i6 + (uint32_t)globaly3 * (i2 << 3),
+                       (int32_t)asm3 + asm1, asm1, &slope_030);
+        return;
+    }
 #endif
     i1 -= slopemach_ecx;
     esi = i5 + low32((int64_t)globalx3 * (int64_t)(i2<<3));

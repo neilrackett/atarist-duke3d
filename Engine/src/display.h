@@ -52,6 +52,24 @@ void *_getVideoBase(void);
 void initkeys(void);
 void uninitkeys(void);
 void _nextpage(void);
+#ifdef PORT_STDL
+/* The box of the screen whose planes the program last wrote itself, the
+   accelerator's (sc_duke.c) or its own view's (halfview.c), and how many
+   of STDL's pages may owe the box's groups from a frame it converted. */
+extern struct planes_box
+{
+	int on;
+	int32_t x1, y1, x2, y2;
+	int owe;
+} planes_box;
+/* this frame's box: 1 if the page on show is to have its planes too, as
+   STDL will copy the groups owed from it (owe then goes down by one).
+   *fresh is 1 if planes were last put where the box isn't. */
+int planes_onto_box(int32_t x1, int32_t y1, int32_t x2, int32_t y2,
+                    int *fresh);
+/* the page STDL shows, or NULL */
+const uint8_t *display_shown_page(void);
+#endif
 void _uninitengine(void);
 void _joystick_init(void);
 void _joystick_deinit(void);

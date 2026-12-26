@@ -719,7 +719,8 @@ static int screen_planes(void)
 
 /* the tiles the TT can draw over the view in play, first and last of each
    run: the weapons, the HUD of the screen sizes without the status bar,
-   the text, and what the main loop draws */
+   the text, and what the main loop draws (BETAVERSION no longer, but
+   without it every level's pack on a card would be made again) */
 static const short overlay[] = {
 	ARROW, ARROW, HEALTHBOX, AMMOBOX, INVENTORYBOX, INVENTORYBOX,
 	SHIELD, SHIELD, LOOGIE, LOOGIE, FIST, FIST,
@@ -1395,19 +1396,11 @@ int sc_frame(int32_t x, int32_t y, int32_t z, short ang, int32_t horiz,
    draws itself (+scsmall=N) */
 int32_t sc_small = 2400;
 
-/* display.c: STDL's page on show, or NULL */
-const uint8_t *display_shown_page(void);
-
 /* the screen's planes this frame: 8, or an ST's 4 */
 static int pl_planes = 8;
 
-/* the planes last put on the screen, and the pages that may owe the
-   view's groups from a frame STDL converted */
-static int pb_on;
-static int32_t pb_x1, pb_y1, pb_x2, pb_y2;
-static int pl_dirty = 2;
-/* an ST's: pb_x1 to pb_y2 is the game's own box on STDL's pages, which
-   STDL neither converts, clears nor catches up */
+/* an ST's: planes_box (display.h) is the game's own box on STDL's pages,
+   which STDL neither converts, clears nor catches up */
 static int pl_owned;
 
 /* this frame: the groups of each of the screen's rows the TT drew small
@@ -1525,11 +1518,11 @@ static int planes_onto_page(unsigned short seq)
 	uint8_t *dst, *also = NULL;
 
 	dst = page_origin(scr->pixels, scr) + pl_y1 * (long)scr->stride + x;
-	if (pl_dirty > 0 && !pl_owned && shown != NULL && shown != scr->pixels)
+	if (planes_box.owe > 0 && !pl_owned && shown != NULL && shown != scr->pixels)
 	{
 		also = page_origin((uint8_t *)shown, scr) +
 		       pl_y1 * (long)scr->stride + x;
-		pl_dirty--;
+		planes_box.owe--;
 	}
 	return collect_planes(seq, dst, also, scr->stride);
 }
@@ -2386,7 +2379,7 @@ static int st_colours(void)
 		   on show as well until they have caught up */
 		st_give();
 		st_given = 1;
-		pl_dirty = 2;
+		planes_box.owe = 2;
 	}
 	if (!st_mixsent)
 	{
@@ -2474,7 +2467,9 @@ int sc_present_planes(int *fresh)
 static int present_planes(int *fresh)
 {
 	STDL_Surface *scr = STDL_GetVideoSurface();
-	int32_t x1, y1, x2, y2;
+#ifndef M68K_020
+	const struct planes_box was = planes_box;
+#endif
 	int pl = pl_open;
 
 	pl_open = 0;
@@ -2482,19 +2477,8 @@ static int present_planes(int *fresh)
 	if (pl && planes_screen(scr) != pl_planes)
 		pl = 0;		/* not the screen sc_planes_frame saw */
 
-	/* the view's box this frame; the planes last put on the screen that
-	   it doesn't cover STDL is to convert again, as its copy of the
-	   screen there is what it had before them */
 	if (pl)
-	{
-		x1 = pl_x1, y1 = pl_y1, x2 = pl_x2, y2 = pl_y2;
-	}
-	else
-	{
-		x1 = windowx1 & ~15, y1 = windowy1;
-		x2 = ((windowx2 + 16) & ~15) - 1, y2 = windowy2;
-	}
-	*fresh = pb_on && (pb_x1 < x1 || pb_y1 < y1 || pb_x2 > x2 || pb_y2 > y2);
+		planes_onto_box(pl_x1, pl_y1, pl_x2, pl_y2, fresh);
 #ifndef M68K_020
 	if (!pl && st_given)
 	{
@@ -2507,12 +2491,12 @@ static int present_planes(int *fresh)
 		/* the view's box the game's own on every page, before the planes
 		   go in: STDL leaves it, so no page owes it, and converts the
 		   groups a smaller box gives back at their next copy */
-		if (!pl_owned || pb_x1 != x1 || pb_y1 != y1 || pb_x2 != x2 ||
-		    pb_y2 != y2)
+		if (!pl_owned || was.x1 != pl_x1 || was.y1 != pl_y1 ||
+		    was.x2 != pl_x2 || was.y2 != pl_y2)
 		{
-			const int was = pl_owned;
-			pl_owned = display_own_box(x1, y1, x2, y2) == 0;
-			if (was && !pl_owned)
+			const int had = pl_owned;
+			pl_owned = display_own_box(pl_x1, pl_y1, pl_x2, pl_y2) == 0;
+			if (had && !pl_owned)
 				display_own_box(1, 0, 0, 0);
 		}
 		if (!st_colours())
@@ -2537,15 +2521,8 @@ static int present_planes(int *fresh)
 			rp_unhold();
 		rp_last = -1;
 #endif
-		pb_on = 0;
-		pl_dirty = 2;
 		return 0;
 	}
-	/* a box of its own: the pages may owe groups in it that STDL drew */
-	if (!pb_on || pb_x1 != x1 || pb_y1 != y1 || pb_x2 != x2 || pb_y2 != y2)
-		pl_dirty = 2;
-	pb_on = 1;
-	pb_x1 = x1, pb_y1 = y1, pb_x2 = x2, pb_y2 = y2;
 
 	rec[recn++] = MD_REC_END << 8;
 	st_planes++;

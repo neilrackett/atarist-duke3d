@@ -754,6 +754,74 @@ static void slowhline (int32_t xr, int32_t yp)
 
 
 
+#ifdef PORT_STDL
+/* ceilscan's and florscan's plain ones, x1 to x2: a row of the flat is
+   drawn as hline() where it ends, or at x2. Its rows in a column are from
+   the lower of ta and tb to the higher of ba and bb. In most columns none
+   starts or ends, and the loop is short enough there for the 68030's
+   instruction cache. */
+static void flatscan(int32_t x1, int32_t x2, const short *ta, const short *tb,
+                     const short *ba, const short *bb)
+{
+    /* hline()'s place at column x - 1 */
+    int32_t gx2 = globalx2, gy1 = globaly1;
+    const int32_t sx2 = globaly2, sy1 = globalx1;
+    int32_t x, y1, y2, twall, bwall;
+
+    ta += x1, tb += x1, ba += x1, bb += x1;
+    y1 = *ta > *tb ? *ta : *tb;
+    y2 = y1;
+    for(x=x1; x<=x2; x++)
+    {
+        twall = *ta++;
+        bwall = *tb++;
+        if (twall < bwall) twall = bwall;
+        twall--;
+        bwall = *ba++;
+        if (*bb++ < bwall) bwall = bb[-1];
+        if (twall != y1 || bwall != y2 || twall >= bwall-1)
+        {
+            globalx2 = gx2;
+            globaly1 = gy1;
+            if (twall < bwall-1)
+            {
+                if (twall >= y2)
+                {
+                    while (y1 < y2-1) hline(x-1,++y1);
+                    y1 = twall;
+                }
+                else
+                {
+                    while (y1 < twall) hline(x-1,++y1);
+                    while (y1 > twall) lastx[y1--] = x;
+                }
+                while (y2 > bwall) hline(x-1,--y2);
+                while (y2 < bwall) lastx[y2++] = x;
+            }
+            else
+            {
+                while (y1 < y2-1) hline(x-1,++y1);
+                if (x == x2)
+                {
+                    gx2 += sx2;
+                    gy1 += sy1;
+                    break;
+                }
+                y1 = *ta > *tb ? *ta : *tb;
+                y2 = y1;
+            }
+        }
+        gx2 += sx2;
+        gy1 += sy1;
+    }
+    globalx2 = gx2;
+    globaly1 = gy1;
+    while (y1 < y2-1) hline(x2,++y1);
+    faketimerhandler();
+}
+#endif
+
+
 /* renders non-parallaxed ceilings. --ryan. */
 static void ceilscan (int32_t x1, int32_t x2, int32_t sectnum)
 {
@@ -888,6 +956,10 @@ static void ceilscan (int32_t x1, int32_t x2, int32_t sectnum)
 
     if (!(globalorientation&0x180))
     {
+#ifdef PORT_STDL
+        flatscan(x1,x2,umost,umost,uplc,dmost);
+        return;
+#endif
         y1 = umost[x1];
         y2 = y1;
         for(x=x1; x<=x2; x++)
@@ -1137,6 +1209,10 @@ static void florscan (int32_t x1, int32_t x2, int32_t sectnum)
 
     if (!(globalorientation&0x180))
     {
+#ifdef PORT_STDL
+        flatscan(x1,x2,dplc,umost,dmost,dmost);
+        return;
+#endif
         y1 = max(dplc[x1],umost[x1]);
         y2 = y1;
         for(x=x1; x<=x2; x++)
@@ -1246,6 +1322,45 @@ static void florscan (int32_t x1, int32_t x2, int32_t sectnum)
 }
 
 
+#if defined(DRAW_ASM) && defined(M68K_020)
+/* wallscan's and maskwallscan's columns x to x2: draw_030.S's loops draw
+   a column at a time, so grouping them in fours, a Pentium's gain, only
+   cost here. dest is column x's row 0. */
+static void wallcols(int32_t x, int32_t x2, const int16_t *uwal,
+                     const int16_t *dwal, const int32_t *swal,
+                     const int32_t *lwal, const short *um, const short *dm,
+                     int32_t y0, int32_t width, int32_t rows, int32_t xnice,
+                     int32_t ynice, uint8_t *dest, int32_t masked)
+{
+    struct d030_wall w;
+
+    if (x > x2)
+        return;
+    w.uwal = uwal + x, w.dwal = dwal + x;
+    w.um = um + x, w.dm = dm + x;
+    w.swal = swal + x, w.lwal = lwal + x;
+    w.cols = x2 - x + 1;
+    w.y0 = y0;
+    w.xpan = globalxpanning;
+    w.width = width, w.rows = rows;
+    w.xnice = xnice, w.ynice = ynice;
+    w.tex = tiles[globalpicnum].data;
+    w.yscale = globalyscale;
+    w.zd = globalzd;
+    w.horiz = globalhoriz - 1;
+    w.vis = globvis;
+    w.shade = globalshade;
+    w.shademax = numpalookups - 1;
+    w.pal = palookup[globalpal];
+    w.dest = dest;
+    w.bpl = ylookup[1];
+    w.shift = globalshiftval & 0x1f;
+    w.masked = masked;
+    d030_wallcols(&w);
+}
+#endif
+
+
 /*
  * renders walls and parallaxed skies/floors. Look at parascan() for the
  *  higher level of parallaxing.
@@ -1312,6 +1427,13 @@ static void wallscan(int32_t x1, int32_t x2,
     x = x1;
     while ((umost[x] > dmost[x]) && (x <= x2))
         x++;
+
+#if defined(DRAW_ASM) && defined(M68K_020)
+    wallcols(x,x2,uwal,dwal,swal,lwal,umost,dmost,0,tileWidth,tsizy,xnice,ynice,
+             x+frameoffset,0);
+    faketimerhandler();
+    return;
+#endif
 
     for(; (x<=x2)&&((x+frameoffset-(uint8_t*)NULL)&3); x++)
     {
@@ -1502,6 +1624,13 @@ static void maskwallscan(int32_t x1, int32_t x2,
     while ((startumost[x+windowx1] > startdmost[x+windowx1]) && (x <= x2)) x++;
 
     p = x+frameoffset;
+
+#if defined(DRAW_ASM) && defined(M68K_020)
+    wallcols(x,x2,uwal,dwal,swal,lwal,startumost+windowx1,startdmost+windowx1,
+             windowy1,tileWidth,tileHeight,xnice,ynice,p,1);
+    faketimerhandler();
+    return;
+#endif
 
     for(; (x<=x2)&&((p-(uint8_t*)NULL)&3); x++,p++)
     {
@@ -3843,6 +3972,9 @@ static void dorotatesprite (int32_t sx, int32_t sy, int32_t z, short a, short pi
     int32_t xoff, yoff, npoints, yplc, yinc, lx, rx, xx, xend;
     int32_t xv, yv, xv2, yv2, obuffermode=0, qlinemode=0, y1ve[4], y2ve[4], u4, d4;
     uint8_t  bad;
+#ifdef DRAW_ASM
+    int rect;
+#endif
 
     short tileWidht, tileHeight;
     
@@ -3951,7 +4083,43 @@ static void dorotatesprite (int32_t sx, int32_t sy, int32_t z, short a, short pi
     gx1 = pvWalls[0].cameraSpaceCoo[0][VEC_X];
     gy1 = pvWalls[0].cameraSpaceCoo[0][VEC_Y];   /* back up these before clipping */
 
+#ifdef DRAW_ASM
+    /* not turned: a rectangle, its rows the same in every column, which
+       d030_spritecols() draws */
+    rect = (a&2047) == 0 && (dastat&1) == 0 && tileHeight <= 256 && xv > 0 && xv2 > 0;
+    if (rect)
+    {
+        lx = max(gx1,cx1<<16);
+        rx = min(pvWalls[1].cameraSpaceCoo[0][VEC_X],(cx2+1)<<16);
+        y1ve[0] = max(gy1,cy1<<16)>>16;
+        y2ve[0] = min(pvWalls[3].cameraSpaceCoo[0][VEC_Y],(cy2+1)<<16)>>16;
+        if ((lx>>16) >= (rx>>16) || y1ve[0] >= y2ve[0])
+            return;
+        if (halfview_on)
+            halfview_fill(lx>>16,y1ve[0],(rx>>16)-1,y2ve[0]-1);
+    }
+    else
+    {
+#endif
     if ((npoints = clippoly4(cx1<<16,cy1<<16,(cx2+1)<<16,(cy2+1)<<16)) < 3) return;
+
+#ifdef PORT_STDL
+    if (halfview_on)
+    {
+        /* the view under it, and a row more, which a translucent one's
+           columns reach */
+        lx = rx = pvWalls[0].cameraSpaceCoo[0][VEC_X];
+        y1 = y2 = pvWalls[0].cameraSpaceCoo[0][VEC_Y];
+        for(v=npoints-1; v>0; v--)
+        {
+            lx = min(lx,pvWalls[v].cameraSpaceCoo[0][VEC_X]);
+            rx = max(rx,pvWalls[v].cameraSpaceCoo[0][VEC_X]);
+            y1 = min(y1,pvWalls[v].cameraSpaceCoo[0][VEC_Y]);
+            y2 = max(y2,pvWalls[v].cameraSpaceCoo[0][VEC_Y]);
+        }
+        halfview_fill(lx>>16,y1>>16,min(rx>>16,cx2),min((y2>>16)+1,cy2));
+    }
+#endif
 
     lx = pvWalls[0].cameraSpaceCoo[0][VEC_X];
     rx = pvWalls[0].cameraSpaceCoo[0][VEC_X];
@@ -3983,6 +4151,9 @@ static void dorotatesprite (int32_t sx, int32_t sy, int32_t z, short a, short pi
         }
         nextv = v;
     }
+#ifdef DRAW_ASM
+    }
+#endif
 
     TILE_MakeAvailable(picnum);
     
@@ -4047,6 +4218,33 @@ static void dorotatesprite (int32_t sx, int32_t sy, int32_t z, short a, short pi
             palookupoffse[0] = palookupoffse[1] = palookupoffse[2] = palookupoffse[3] = palookupoffs;
             vince[0] = vince[1] = vince[2] = vince[3] = yv;
 
+#ifdef DRAW_ASM
+            if (rect)
+            {
+                static const int16_t all[2] = {0, 32767};
+                struct d030_cols c;
+
+                c.um = dastat&8 ? &all[0] : &startumost[x1];
+                c.dm = dastat&8 ? &all[1] : &startdmost[x1];
+                c.clip = dastat&8 ? 0 : sizeof(startumost[0]);
+                c.top = y1ve[0];
+                c.bottom = y2ve[0];
+                c.bx = bx;
+                c.xv = xv2;
+                c.v = by + yv*c.top;
+                c.yv = yv;
+                c.texrows = tileHeight;
+                c.tex = bufplc;
+                c.pal = palookupoffs;
+                c.dest = frameplace + ylookup[c.top] + x1;
+                c.bpl = ylookup[1];
+                c.cols = x2 - x1;
+                c.opaque = dastat&64;
+                d030_spritecols(&c);
+                faketimerhandler();
+            }
+            else
+#endif
             for(x=x1; x<x2; x+=4)
             {
                 bad = 15;
@@ -4473,7 +4671,7 @@ static int clipinsideboxline(int32_t x, int32_t y, int32_t x1, int32_t y1, int32
 
 void drawline256 (int32_t x1, int32_t y1, int32_t x2, int32_t y2, uint8_t  col)
 {
-    SC_DREW();
+    SCREEN_DREW();
     int32_t dx, dy, i, j, inc, plc, daend;
     uint8_t* p;
     col = palookup[0][col];
@@ -7713,7 +7911,7 @@ void draw2dscreen(int32_t posxe, int32_t posye, short ange, int32_t zoome, short
  */
 void printext256(int32_t xpos, int32_t ypos, short col, short backcol, char*  name, uint8_t  fontsize)
 {
-    SC_DREW();
+    SCREEN_DREW();
     int32_t stx, i, x, y, charxsiz;
     uint8_t  *fontptr, *letptr, *ptr;
 
@@ -8728,7 +8926,7 @@ static int clippoly (int32_t npoints, int32_t clipstat)
 
 void drawmapview(int32_t dax, int32_t day, int32_t zoome, int16_t ang)
 {
-    SC_DREW();
+    SCREEN_DREW();
     walltype *wal;
     sectortype *sec;
     spritetype *spr;
@@ -9065,7 +9263,7 @@ void drawmapview(int32_t dax, int32_t day, int32_t zoome, int16_t ang)
 
 void clearview(int32_t dacol)
 {
-    SC_DREW();
+    SCREEN_DREW();
     int32_t y, dx;
     uint8_t* p;
 
@@ -9087,7 +9285,7 @@ void clearview(int32_t dacol)
 
 void clearallviews(int32_t dacol)
 {
-    SC_DREW();
+    SCREEN_DREW();
     int32_t i;
 
     if (qsetmode != 200) return;
@@ -9113,7 +9311,7 @@ void clearallviews(int32_t dacol)
 
 void plotpixel(int32_t x, int32_t y, uint8_t  col)
 {
-    SC_DREW();
+    SCREEN_DREW();
     drawpixel(ylookup[y]+x+frameplace,(int32_t)col);
 }
 
