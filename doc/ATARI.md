@@ -271,6 +271,11 @@ card already:
 | Mega STE, before | 197 s | 44.1 s |
 | Mega STE, now | 12.4 s | 12.0 s |
 
+Since those runs the nr_ logo (`Game/src/nr_logo.c`) has stood there
+for 3 s before the game's, from the screen's mode being set, after all
+that the console says: 2.9 s more on a TT and 1.9 s on a Mega STE, which
+has some of its loading still to do then. Not in the timedemo.
+
 - **The CONs' compile** (`Game/src/gamedef.c`) looked each name and
   number up by comparing it with all 112 key words and then every label
   so far, 1,794 of them in the end: 25 s of the TT's 30 and 181 s of the

@@ -43,6 +43,7 @@ Prepared for public release: 03/21/2003 - Charlie Wiederhold, 3D Realms
 #ifdef PORT_STDL
 #include "stdl_bench.h"
 #include "halfview.h"
+#include "nr_logo.h"
 #ifdef SIDECART
 #include "sc_duke.h"
 #endif
@@ -2436,6 +2437,8 @@ void gameexit(char  *msg)
     
     strncpy(t,msg,256); t[255] = 0;
 #ifdef PORT_STDL
+    /* the pictures below flip the pages the start-up logo is on */
+    nr_logo_finish();
     if (stdl_bench_tics)
     {
         printf("gameexit: %s\n", t);
@@ -8458,6 +8461,15 @@ static void port_settings(void)
 		FXDevice = SC_Unknown;
 }
 
+/* nr_ types itself in over what is still to load once the screen is up: the
+   mode is set after the last of what the console says, the accelerator's
+   copy of the GRP among it. Not in the timedemo, which only waits for it. */
+static void start_logo(void)
+{
+	if (!stdl_bench_tics)
+		nr_logo_start(0);
+}
+
 /* The game's state after a tic, for the timedemo's check: every sprite in
    play with its actor's record, every sector and wall as the effectors
    move and light them, what is animating, the players and the random
@@ -8792,12 +8804,21 @@ int main(int argc,char  **argv)
         setgamemode(ScreenWidth,ScreenHeight);
     }
 
+#ifdef PORT_STDL
+    start_logo();
+#endif
 
     printf("genspriteremaps()\n");
     genspriteremaps();
 
 
     setbrightness(ud.brightness>>2,&ps[myconnectindex].palette[0]);
+
+#ifdef PORT_STDL
+    /* nothing has been presented yet: the first present writes every colour,
+       and onto pages that are black, as STDL's add-on has them */
+    nr_logo_finish();
+#endif
 
     if(KB_KeyPressed( sc_Escape ) ) 
 		gameexit(" ");

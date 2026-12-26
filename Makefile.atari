@@ -107,6 +107,7 @@ GAME_SRCS = \
 	Game/src/global.c \
 	Game/src/keyboard.c \
 	Game/src/menues.c \
+	Game/src/nr_logo.c \
 	Game/src/player.c \
 	Game/src/premap.c \
 	Game/src/rts.c \
