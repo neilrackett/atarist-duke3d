@@ -783,6 +783,10 @@ void getpackets(void)
 
 //From player.c
 void computergetinput(int32_t snum, input *syn);
+#ifdef PORT_STDL
+static int catchup_full(void);
+#endif
+
 void faketimerhandler()
 {
     int32_t i, j, k;
@@ -814,6 +818,10 @@ void faketimerhandler()
             if (movefifoend[i] < movefifoend[myconnectindex]-200)
                 return;
 
+#ifdef PORT_STDL
+     if (catchup_full())
+        return;
+#endif
      if( !CONSOLE_IsActive())
      {
         getinput(myconnectindex);
@@ -8339,28 +8347,64 @@ static void port_bench_extra(char *buf, int size)
 	}
 }
 
-#ifdef SIDECART
-/* +catchup=N: the most tics a frame runs with the accelerator, 0 for as
-   many as the clock owes (a second's at most). The game owes a tic every
-   1/30 s, but faketimerhandler() queues one a call, and the original's
-   drawing called it many times a frame: so it kept time, running every
-   tic owed before the next frame. With the accelerator the Atari's engine
-   draws almost nothing and calls it about once a frame, so the game ran
-   one tic a frame, in slow motion wherever a frame takes longer than a
-   tic. A 68000's tic takes longer than 1/30 s itself, so it keeps one a
-   frame; on a TT or a Falcon, the game keeps time up to N a frame and
-   slows down past it rather than drawing fewer frames still. */
-#if defined(__m68k__) && !defined(M68K_020)
-static int port_catchup = 1;
-#else
-static int port_catchup = 2;
-#endif
+/* +catchup=N: the most tics a frame runs, 0 for as many as the clock owes,
+   up to a second's.
+   The game owes a tic every 1/30 s. faketimerhandler(), which the drawing
+   calls many times a frame, queues them, and the original ran every tic
+   owed before the next frame: where the logic takes most of 1/30 s, as on
+   a real TT, that is a dozen tics between two frames, the more the slower
+   it gets. The game keeps time up to N tics a frame, and slows down past
+   it rather than draw fewer frames still:
+   - 4 where the Atari draws the view;
+   - 2 with the accelerator on a TT or a Falcon. The Atari's engine draws
+     almost nothing then and calls faketimerhandler() about once a frame,
+     so catch_up() queues them;
+   - 1 with it on an ST, whose tic takes longer than 1/30 s itself. */
+static int port_catchup = -1;
 
 static int32_t catchup_most(void)
 {
-    if (!sc_draws_views())
+    if (port_catchup >= 0)
+        return port_catchup > 0 ? port_catchup : TICRATE/TICSPERFRAME;
+#ifdef SIDECART
+    if (sc_draws_views())
+#if defined(__m68k__) && !defined(M68K_020)
+        return 1;
+#else
+        return 2;
+#endif
+#endif
+    return 4;
+}
+
+/* faketimerhandler(), when a tic is owed: 1 if the frame has all the tics
+   it may run, and then the last of them takes the tic's input too: what is
+   held now, any button pressed since, and all of the mouse's move, so that
+   a short press during a long frame counts */
+static int catchup_full(void)
+{
+    const int32_t most = numplayers < 2 ? catchup_most() : 0;
+    input *last;
+    int32_t avel;
+
+    if (most == 0 || movefifoend[myconnectindex]-movefifoplc < most)
         return 0;
-    return port_catchup > 0 ? port_catchup : TICRATE/TICSPERFRAME;
+    if (CONSOLE_IsActive())
+        return 1;
+    last = &inputfifo[(movefifoend[myconnectindex]-1)&(MOVEFIFOSIZ-1)][myconnectindex];
+    getinput(myconnectindex);
+    avel = loc.avel;
+    if (!ACTION(gamefunc_Turn_Left) && !ACTION(gamefunc_Turn_Right))
+        avel = max(min(avel+last->avel,127),-127);
+    last->avel = avel;
+    last->horz = max(min(last->horz+loc.horz,127),-127);
+    last->fvel = loc.fvel;
+    last->svel = loc.svel;
+    /* bits 8 to 11 are a number, the weapon's */
+    if (loc.bits&(15<<8))
+        last->bits &= ~(15<<8);
+    last->bits |= loc.bits;
+    return 1;
 }
 
 /* Before the logic, each tic the clock owes queued, up to the most a
@@ -8368,9 +8412,9 @@ static int32_t catchup_most(void)
    frame shows that tic's state with no blending */
 static void catch_up(void)
 {
-    int32_t most = catchup_most();
+    const int32_t most = catchup_most();
 
-    if (most == 0 || ready2send == 0)
+    if (most == 0 || ready2send == 0 || numplayers > 1)
         return;
     sampletimer();
     while (totalclock >= ototalclock+TICSPERFRAME &&
@@ -8379,7 +8423,6 @@ static void catch_up(void)
     if (totalclock >= ototalclock+TICSPERFRAME)
         ototalclock = totalclock-TICSPERFRAME;
 }
-#endif
 
 /* +state=N: the state the timedemo's hash covers, after its tic N (as
    BENCHTIC.TXT numbers them), as text in STATE.TXT, to diff two builds'
@@ -8424,6 +8467,8 @@ static void port_options(int *argc, char **argv)
 			stdl_bench_dump = atoi(a + 6);
 		else if (strcmp(a, "+screencheck") == 0)
 			stdl_bench_screencheck = 1;
+		else if (strncmp(a, "+catchup=", 9) == 0)
+			port_catchup = atoi(a + 9);
 		else if (strncmp(a, "+halfrows=", 10) == 0)
 			halfview_rows = atoi(a + 10);
 		else if (strncmp(a, "+detail=", 8) == 0)
@@ -8447,8 +8492,6 @@ static void port_options(int *argc, char **argv)
 			sc_chunky = 1;
 		else if (strncmp(a, "+scsmall=", 9) == 0)
 			sc_small = atoi(a + 9);
-		else if (strncmp(a, "+catchup=", 9) == 0)
-			port_catchup = atoi(a + 9);
 #endif
 	}
 	*argc = j;
@@ -8990,9 +9033,7 @@ int main(int argc,char  **argv)
 				//printf("ps[myconnectindex].gm&MODE_GAME\n");
 #ifdef PORT_STDL
 				uint32_t bt;
-#ifdef SIDECART
 				catch_up();
-#endif
 				bt = stdl_bench_now();
 				uint8_t ml = moveloop();
 				stdl_bench_acc[BENCH_LOGIC] += stdl_bench_now() - bt;
@@ -9544,13 +9585,12 @@ int32_t playback(void)
 #ifdef PORT_STDL
             uint32_t bt = stdl_bench_now();
 #endif
-#ifdef SIDECART
-            /* with the accelerator, +catchup=N's most tics a frame, as in
-               play (catch_up) */
+#ifdef PORT_STDL
+            /* +catchup=N's most tics a frame, as in play (catch_up) */
             int32_t most = catchup_most(), ran = 0;
 #endif
             while ( totalclock >= (lockclock+TICSPERFRAME)
-#ifdef SIDECART
+#ifdef PORT_STDL
                     && (most == 0 || ran++ < most)
 #endif
                   )
@@ -9575,7 +9615,7 @@ int32_t playback(void)
                 }
                 domovethings();
             }
-#ifdef SIDECART
+#ifdef PORT_STDL
             if (most && totalclock >= lockclock+TICSPERFRAME)
                 lockclock = totalclock-TICSPERFRAME;
 #endif

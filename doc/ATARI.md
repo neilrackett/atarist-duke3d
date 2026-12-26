@@ -35,10 +35,11 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 | | |
 | --- | --- |
 | `+detail=0` | low detail: the view drawn half as wide and doubled across |
+| `+halfrows=N` | without the accelerator, on a TT or a Falcon: draw half the view's rows, each shown twice, while it moves (1, the default), never (0) or always (2): "The Atari's own view", below |
 | `+nosidecart`, `+scsync` | leave the Duke3D Accelerator alone; wait for each of its frames |
-| `+catchup=N` | with the accelerator, run up to N tics a frame to keep the game's time, the rest dropped (2 on a TT or a Falcon, 1 on an ST; 0 for no limit): "In play", below |
+| `+catchup=N` | run up to N tics a frame to keep the game's time, the rest dropped (4; with the accelerator 2 on a TT or a Falcon and 1 on an ST; 0 for no limit): "In play", below |
 | `+scchunky`, `+scsmall=N` | on a TT or a Falcon, send the accelerator's view as pixels, as on an ST; draw pictures of at most N pixels over its view on the Atari (2,400; 0 for none) |
-| `+bench=N`, `+frames=N`, `+check`, `+dump=N` | the timedemo: a demo (`/dDEMO3.DMO`) played N tics a frame, the times to `BENCH.LOG` |
+| `+bench=N`, `+frames=N`, `+skip=N`, `+check`, `+dump=N` | the timedemo: a demo (`/dDEMO3.DMO`) played N tics a frame, the times to `BENCH.LOG`; for N frames; from tic N on; each tic's state and each frame's picture, as the screen shows it, hashed; frame N to a file |
 | `+nodraw`, `+state=N` | the timedemo draws nothing, for the logic's time alone; the state `+check` hashes, after tic N, as text in `STATE.TXT` |
 | `+sound`, `+nosound` | sound effects on or off: on by default on a TT or a Falcon, off in the timedemo and in `DUKE3DST.TOS` ("Sound", below) |
 | `+fxtest=N[,N]`, `+fxcheck` | play sounds N (their numbers in `SOUNDS.CON`), 2.5 s apart, as the game starts; check the mixer's assembler against its C and time both |
@@ -47,7 +48,8 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 `tools/emumd_bench.sh` the same with the Duke3D Accelerator, in EmuMD.
 `tools/logic_bench.sh NAME base` times the game logic alone, all three
 demos with `+nodraw +check`, and says whether each played the same game
-as the run named `base`.
+as the run named `base`. `tools/test/view030.sh` checks the assembler
+that draws and converts the Atari's own view against C.
 In play, outside the timedemo, and in a demo played in real time,
 `BENCH.LOG` gets a line every 64 frames (or 10 s): the frame's time,
 its tics and their logic, so a real machine can be timed as it plays
@@ -61,12 +63,17 @@ Hatari 2.6 (cycle-exact, EmuTOS 1.4), in ms a frame and frames a second:
 
 | | full detail | low detail | with the Duke3D Accelerator |
 | --- | --- | --- | --- |
-| TT, 32 MHz, TT-RAM | 205.3 (4.9) | 163.2 (6.1) | 38.4 (26.0) |
-| TT, `DUKE3DP.TOS` | 193.9 (5.2) | 158.0 (6.3) | 38.1 (26.2) |
-| Falcon, 16 MHz, no fast RAM | | 414.4 (2.4) | 92.0 (10.9) |
-| Falcon, `DUKE3DP.TOS` | | 407.3 (2.5) | 95.9 (10.4) |
-| STE, 8 MHz | | 4,007 (0.25) | 267.2 (3.7) |
-| Mega STE, 16 MHz with its cache | | 2,197 (0.46) | 160.1 (6.2) |
+| TT, 32 MHz, TT-RAM | 139.7 (7.2) | 104.1 (9.6) | 35.9 (27.9) |
+| TT, `DUKE3DP.TOS` | 134.2 (7.4) | 100.6 (9.9) | 35.3 (28.3) |
+| Falcon, 16 MHz, no fast RAM | 341.5 (2.9) | 263.5 (3.8) | 85.3 (11.7) |
+| Falcon, `DUKE3DP.TOS` | | 258.3 (3.9) | 88.1 (11.4) |
+| STE, 8 MHz | | 3,866 (0.26) | 260.7 (3.8) |
+| Mega STE, 16 MHz with its cache | | 2,120 (0.47) | 155.7 (6.4) |
+
+Before "The Atari's own view", below, a TT took 205.3 and 163.2 ms a
+frame and a Falcon 414.4 in low detail, and with the accelerator a TT
+38.4, a Falcon 92.0, an STE 267.2 and a Mega STE 160.1. The parts of a
+frame given below for the accelerator are from then.
 
 The accelerator's times are from EmuMD, whose RP2040 takes no time: on
 real hardware the RP2040 draws a frame while the Atari runs the next, so
@@ -183,6 +190,47 @@ The whole demos on a TT with the accelerator:
 DEMO1's player dies two thirds of the way through, and a dead player's
 view is tilted: the RP2040 turns that onto its view too.
 
+### The Atari's own view
+
+Without the accelerator, on a TT or a Falcon, in ms a frame in Hatari's
+TT over 40 frames from four places in the demos, before December 2026's
+work on it and after:
+
+| | low detail | | full detail | |
+| --- | --- | --- | --- | --- |
+| DEMO1, from tic 300 | 142.6 | 98.3 | 170.6 | 129.7 |
+| DEMO1, from tic 600 | 136.7 | 89.8 | 164.0 | 117.1 |
+| DEMO2, from tic 1200 | 174.2 | 116.9 | 219.8 | 153.2 |
+| DEMO3, from tic 700 | 130.8 | 82.5 | 155.4 | 107.7 |
+
+- **Straight onto the planes.** The view stays in the buffer the engine
+  draws it in, at half the width in low detail, and
+  `Engine/src/viewc2p_030.S` turns that into the planes of the page about
+  to be shown, each pixel to the two columns, and the lines, it covers.
+  Doubling it out and converting the screen's every pixel took 36 ms, and
+  this takes 11 to 15. What the game draws over the view it draws in its
+  own pixels at full size as ever: only the 16-pixel groups under that
+  are doubled out first, and converted from there
+  (`Engine/src/halfview.c`).
+- **Half the rows while it moves.** From one frame to the next, a view
+  that moves is drawn in half its rows, each shown twice, so the walls'
+  columns are half as long and the floors have half the spans. Once it
+  has stood still for a quarter of a second it is drawn whole. The
+  weapon, the text and the status bar keep all their rows. It takes 16 to
+  25 ms off a frame in low detail; `+halfrows=0` leaves it out.
+- **A column at a time.** The engine set up walls and sprites in groups
+  of four columns, for a loop that drew four at once on a Pentium, where
+  the 68030's draws one at a time. `Engine/src/wall_030.S` sets up a
+  column and draws it, for walls and slopes, all of it in the 256-byte
+  instruction cache, and `d030_spritecols` (`draw_030.S`) does that for a
+  sprite that isn't turned: the weapon, and the text, where a message on
+  the screen had cost 10 ms a frame.
+- **Floors and ceilings** (`flatscan`) skip a column where no span starts
+  or ends, as most are.
+
+With `+halfrows=0` every frame of those four stretches is the one drawn
+before, in both details on a TT and in full detail on a Falcon.
+
 ### In play
 
 The timedemo runs one tic a frame. In play the game owes a tic for every
@@ -191,21 +239,25 @@ call, and runs those before the next frame. The engine calls it as it
 draws:
 
 - **The Atari drawing the view:** it is called many times a frame, so
-  the game keeps time and drops frames, as long as a tic's logic fits in
-  1/30 s.
+  the original kept time whatever the frames took, running every tic owed
+  before the next one. Where a tic's logic takes most of 1/30 s, that is
+  a dozen tics or more between two frames. So a frame runs 4 at most
+  (`+catchup=N`), and past that the game slows down. The tics dropped
+  leave their input to the last one kept, so that a short press counts.
 - **With the accelerator, as planes:** the Atari's engine draws almost
   nothing, so it is called about once a frame, and the game would run
   one tic a frame, slowing down wherever a frame takes longer than
   1/30 s. So before the logic the game takes in every tic it owes, up
   to `+catchup=N` a frame, and past that drops the rest of what it owes
-  and slows down. N is 2 on a TT or a Falcon and 1 on an ST, where a
+  and slows down. N is 2 there on a TT or a Falcon and 1 on an ST, where a
   tic's logic alone takes longer than 1/30 s; 0 takes in as many as it
   owes, up to a second's.
 
 A demo played in real time (`/dDEMO3.DMO` without `+bench`) takes the
 same N, and `BENCH.LOG` gets its lines as in play. In Hatari, with
-`DUKE3D.TOS` (`DUKE3DST.TOS` on the Mega STE), frames a second and the
-game's speed, standing in E1L1 for 20 minutes and over the demos:
+`DUKE3D.TOS` (`DUKE3DST.TOS` on the Mega STE) and the accelerator, frames
+a second and the game's speed, standing in E1L1 for 20 minutes and over
+the demos:
 
 | | `+catchup=1` | `+catchup=2` | `+catchup=0` |
 | --- | --- | --- | --- |
@@ -237,8 +289,19 @@ game's speed):
 | DEMO3 | 15, 51% | 11, 76% | 7, 100% |
 | DEMO2 | 11, 37% | 8, 55% | about 1 |
 
-- **Standalone**, a real TT plays at 2 to 3 frames a second in low
-  detail.
+- **Standalone**, Hatari's TT keeps the game's time and draws 8.7 frames
+  a second in DEMO3 in low detail, where it drew 5.4. A real TT is
+  nearer to Hatari's Falcon, which has little of 1/30 s left after a
+  tic's logic (30 ms). Over the first minute of the demos in low detail
+  that plays at:
+
+  | | `+catchup=2` | `+catchup=4` | `+catchup=6` | `+catchup=0` | before, no limit |
+  | --- | --- | --- | --- | --- | --- |
+  | DEMO3 | 3.7, 24% | 3.0, 38% | 2.4, 46% | 0.9, 68% | 0.5, 71% |
+  | DEMO2 | | 2.6, 33% | | 0.7, 56% | |
+
+  By the sum above, a real TT would draw about 4 frames a second in
+  DEMO3, the game at half its speed, where it drew one or two.
 - **With the Duke3D Accelerator**, the Atari's part of a frame besides
   the logic is 40 to 70% less than it was, and the logic is now a
   quarter to a third of a frame.
@@ -248,8 +311,7 @@ game's speed):
   disk as it goes. In Hatari, standing in E1L1, a tic's logic is 84 to
   96 ms on an STE and 51 to 57 on a Mega STE, about 2.7 and 1.6 times
   the 1/30 s it has. Without the accelerator, an STE in low detail
-  draws a picture every 11 to 20 s, about 86 tics apart, the game at a
-  quarter of its speed. With it, the game runs one tic a frame: an STE
+  takes 4 s to draw a picture. With it, the game runs one tic a frame: an STE
   draws 5.7 frames a second and a Mega STE 9.2, the game at 19% and at
   31% of its speed (`+catchup=2`: a Mega STE 6.2, at 42%). A plain
   8 MHz ST runs it as an STE does. Its
@@ -405,7 +467,9 @@ What was done for the TT's own speed, each measured in the timedemo:
 - slope floors in integers;
 - the structs packed as the 68030 reads them best;
 - the CON interpreter's and `badguy`'s lookups made tables;
-- low detail;
+- low detail, half the rows while the view moves, and the view converted
+  straight onto the screen's planes ("The Atari's own view");
+- walls, slopes and sprites set up and drawn a column at a time;
 - the game logic's idle work skipped, and gcc 13 with LTO and PGO ("The
   game logic").
 
