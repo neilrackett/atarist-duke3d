@@ -35,7 +35,7 @@ in `DUKEARGS.TXT`. The port's own start with `+`:
 | | |
 | --- | --- |
 | `+detail=0` | low detail: the view drawn half as wide and doubled across |
-| `+halfrows=N` | without the accelerator, on a TT or a Falcon: draw half the view's rows, each shown twice, while it moves (1, the default), never (0) or always (2): "The Atari's own view", below |
+| `+halfrows=N` | without the accelerator, on a TT or a Falcon: draw half the view's rows, each shown twice: never (0, the default), while it moves (1), which is faster, or always (2): "The Atari's own view", below |
 | `+nosidecart`, `+scsync` | leave the Duke3D Accelerator alone; wait for each of its frames |
 | `+catchup=N` | run up to N tics a frame to keep the game's time, the rest dropped (4; with the accelerator 2 on a TT or a Falcon and 1 on an ST; 0 for no limit): "In play", below |
 | `+scchunky`, `+scsmall=N` | on a TT or a Falcon, send the accelerator's view as pixels, as on an ST; draw pictures of at most N pixels over its view on the Atari (2,400; 0 for none) |
@@ -63,12 +63,17 @@ Hatari 2.6 (cycle-exact, EmuTOS 1.4), in ms a frame and frames a second:
 
 | | full detail | low detail | with the Duke3D Accelerator |
 | --- | --- | --- | --- |
-| TT, 32 MHz, TT-RAM | 139.7 (7.2) | 104.1 (9.6) | 35.9 (27.9) |
-| TT, `DUKE3DP.TOS` | 134.2 (7.4) | 100.6 (9.9) | 35.3 (28.3) |
-| Falcon, 16 MHz, no fast RAM | 341.5 (2.9) | 263.5 (3.8) | 85.3 (11.7) |
-| Falcon, `DUKE3DP.TOS` | | 258.3 (3.9) | 88.1 (11.4) |
+| TT, 32 MHz, TT-RAM | 173.3 (5.8) | 126.0 (7.9) | 35.8 (28.0) |
+| TT, `DUKE3DP.TOS` | 167.7 (6.0) | 122.7 (8.1) | 35.5 (28.1) |
+| Falcon, 16 MHz, no fast RAM | 414.0 (2.4) | 316.8 (3.2) | 85.5 (11.7) |
+| Falcon, `DUKE3DP.TOS` | | 312.6 (3.2) | 88.6 (11.3) |
 | STE, 8 MHz | | 3,866 (0.26) | 260.7 (3.8) |
 | Mega STE, 16 MHz with its cache | | 2,120 (0.47) | 155.7 (6.4) |
+
+With `+halfrows=1`, which draws half the view's rows while it moves,
+`DUKE3D.TOS` takes 139.7 ms in full detail and 104.1 in low on a TT, and
+341.5 and 263.5 on a Falcon. The accelerator's view has all its rows
+either way.
 
 Before "The Atari's own view", below, a TT took 205.3 and 163.2 ms a
 frame and a Falcon 414.4 in low detail, and with the accelerator a TT
@@ -194,14 +199,14 @@ view is tilted: the RP2040 turns that onto its view too.
 
 Without the accelerator, on a TT or a Falcon, in ms a frame in Hatari's
 TT over 40 frames from four places in the demos, before December 2026's
-work on it and after:
+work on it, after, and after with `+halfrows=1`:
 
-| | low detail | | full detail | |
-| --- | --- | --- | --- | --- |
-| DEMO1, from tic 300 | 142.6 | 98.3 | 170.6 | 129.7 |
-| DEMO1, from tic 600 | 136.7 | 89.8 | 164.0 | 117.1 |
-| DEMO2, from tic 1200 | 174.2 | 116.9 | 219.8 | 153.2 |
-| DEMO3, from tic 700 | 130.8 | 82.5 | 155.4 | 107.7 |
+| | low detail | | `+halfrows=1` | full detail | | `+halfrows=1` |
+| --- | --- | --- | --- | --- | --- | --- |
+| DEMO1, from tic 300 | 142.6 | 115.3 | 98.3 | 170.6 | 155.1 | 129.7 |
+| DEMO1, from tic 600 | 136.7 | 113.3 | 89.8 | 164.0 | 152.4 | 117.1 |
+| DEMO2, from tic 1200 | 174.2 | 138.2 | 116.9 | 219.8 | 183.9 | 153.2 |
+| DEMO3, from tic 700 | 130.8 | 101.1 | 82.5 | 155.4 | 136.2 | 107.7 |
 
 - **Straight onto the planes.** The view stays in the buffer the engine
   draws it in, at half the width in low detail, and
@@ -212,12 +217,13 @@ work on it and after:
   own pixels at full size as ever: only the 16-pixel groups under that
   are doubled out first, and converted from there
   (`Engine/src/halfview.c`).
-- **Half the rows while it moves.** From one frame to the next, a view
-  that moves is drawn in half its rows, each shown twice, so the walls'
-  columns are half as long and the floors have half the spans. Once it
-  has stood still for a quarter of a second it is drawn whole. The
-  weapon, the text and the status bar keep all their rows. It takes 16 to
-  25 ms off a frame in low detail; `+halfrows=0` leaves it out.
+- **Half the rows while it moves**, with `+halfrows=1`; the default is
+  every row. From one frame to the next, a view that moves is drawn in
+  half its rows, each shown twice, so the walls' columns are half as long
+  and the floors have half the spans. Once it has stood still for a
+  quarter of a second it is drawn whole. The weapon, the text and the
+  status bar keep all their rows. It takes 17 to 24 ms off a frame in low
+  detail and 25 to 35 in full.
 - **A column at a time.** The engine set up walls and sprites in groups
   of four columns, for a loop that drew four at once on a Pentium, where
   the 68030's draws one at a time. `Engine/src/wall_030.S` sets up a
@@ -228,8 +234,8 @@ work on it and after:
 - **Floors and ceilings** (`flatscan`) skip a column where no span starts
   or ends, as most are.
 
-With `+halfrows=0` every frame of those four stretches is the one drawn
-before, in both details on a TT and in full detail on a Falcon.
+With every row drawn, every frame of those four stretches is the one
+drawn before, in both details on a TT and in full detail on a Falcon.
 
 ### In play
 
@@ -289,19 +295,22 @@ game's speed):
 | DEMO3 | 15, 51% | 11, 76% | 7, 100% |
 | DEMO2 | 11, 37% | 8, 55% | about 1 |
 
-- **Standalone**, Hatari's TT keeps the game's time and draws 8.7 frames
-  a second in DEMO3 in low detail, where it drew 5.4. A real TT is
-  nearer to Hatari's Falcon, which has little of 1/30 s left after a
-  tic's logic (30 ms). Over the first minute of the demos in low detail
-  that plays at:
+- **Standalone**, Hatari's TT draws 7.3 frames a second in DEMO3 in low
+  detail, where it drew 5.4, the game at 83% of its speed (8.8 frames and
+  88% with `+halfrows=1`). A real TT is nearer to Hatari's Falcon, which
+  has little of 1/30 s left after a tic's logic (30 ms). Over the first
+  minute of the demos in low detail that plays at:
 
   | | `+catchup=2` | `+catchup=4` | `+catchup=6` | `+catchup=0` | before, no limit |
   | --- | --- | --- | --- | --- | --- |
-  | DEMO3 | 3.7, 24% | 3.0, 38% | 2.4, 46% | 0.9, 68% | 0.5, 71% |
-  | DEMO2 | | 2.6, 33% | | 0.7, 56% | |
+  | DEMO3 | 3.0, 19% | 2.6, 32% | 2.2, 42% | 0.8, 66% | 0.5, 71% |
+  | DEMO3, `+halfrows=1` | 3.7, 24% | 3.0, 38% | 2.4, 46% | 0.9, 68% | |
+  | DEMO2 | | 2.4, 30% | | 0.7, 54% | |
+  | DEMO2, `+halfrows=1` | | 2.6, 33% | | 0.7, 56% | |
 
-  By the sum above, a real TT would draw about 4 frames a second in
-  DEMO3, the game at half its speed, where it drew one or two.
+  By the sum above, a real TT would draw a little over 3 frames a second
+  in DEMO3, the game a little under half its speed, where it drew one or
+  two.
 - **With the Duke3D Accelerator**, the Atari's part of a frame besides
   the logic is 40 to 70% less than it was, and the logic is now a
   quarter to a third of a frame.
@@ -467,8 +476,9 @@ What was done for the TT's own speed, each measured in the timedemo:
 - slope floors in integers;
 - the structs packed as the 68030 reads them best;
 - the CON interpreter's and `badguy`'s lookups made tables;
-- low detail, half the rows while the view moves, and the view converted
-  straight onto the screen's planes ("The Atari's own view");
+- low detail, half the rows while the view moves (`+halfrows=1`), and the
+  view converted straight onto the screen's planes ("The Atari's own
+  view");
 - walls, slopes and sprites set up and drawn a column at a time;
 - the game logic's idle work skipped, and gcc 13 with LTO and PGO ("The
   game logic").

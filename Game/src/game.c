@@ -3371,8 +3371,8 @@ void displayrooms(short snum,int32_t smoothratio)
             ;
 #endif
 #ifdef PORT_STDL
-        /* low detail: the view half as wide; and half as tall while it
-           moves (halfview.c) */
+        /* low detail: the view half as wide; and with +halfrows=1 half as
+           tall while it moves (halfview.c) */
         else if( ( halfcols || halfrows ) &&
                  !( ud.screen_tilting && p->rotscrnang ) &&
                  (halfdetail = setviewtohalf(halfcols,halfrows)) != 0 )

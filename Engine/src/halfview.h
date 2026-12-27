@@ -3,7 +3,7 @@
  * SPDX-License-Identifier: GPL-2.0-or-later
  *
  * The 3D view drawn smaller than the screen shows it, for the Atari port:
- * half its columns (low detail), half its rows (while it moves), or both
+ * half its columns (low detail), half its rows (+halfrows), or both
  * (halfview.c).
  */
 
@@ -18,8 +18,8 @@
 int setviewtohalf(int xs, int ys);
 void setviewhalfback(void);
 
-/* +halfrows=N: half the rows while the view moves (1, the default), never
-   (0) or always (2) */
+/* +halfrows=N: half the rows never (0, the default), while the view moves
+   (1) or always (2) */
 extern int32_t halfview_rows;
 /* once a frame, where the view is from and faces: 1 if it is to be drawn
    in half its rows */

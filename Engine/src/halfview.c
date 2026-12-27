@@ -53,7 +53,7 @@ void d030_halffill(const uint8_t *src, uint8_t *dst, uint8_t *dst2,
                    long groups);
 #endif
 
-int32_t halfview_rows = 1;
+int32_t halfview_rows = 0;
 int halfview_on;
 uint32_t halfview_rest;
 
